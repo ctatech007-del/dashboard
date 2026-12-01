@@ -103,6 +103,7 @@ export default async function Roster({
             CSV with the columns <code>name, handle, batch, start_date</code> (the join date), and optionally{' '}
             <code>email, heartbeat_url, contract_months, contract_end</code>. Dates as YYYY-MM-DD or YYYY/MM/DD. The headings <code>instagram, Join Date, Contract Ends, Contract Length</code> also work.
             Handles already on the roster are skipped.
+            {' '}<a href="/roster-sample.csv" download className="underline font-semibold">Download a sample CSV</a>.
           </p>
           <ActionForm action={uploadCsv} submit="Upload CSV">
             <input type="file" name="file" accept=".csv,text/csv" required className="field" />
