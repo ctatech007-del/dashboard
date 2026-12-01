@@ -25,7 +25,7 @@ export default async function Rewards({ searchParams }: { searchParams: Promise<
       </PageTitle>
       {!rows.length ? (
         <Empty title={show === 'due' ? 'Nothing to send' : 'Nothing sent yet'}>
-          Rewards appear here the day a student’s post count reaches 10, 15, 30, 35, 50, 55, 70, 75, 90, 95 or 100.
+          Rewards appear here the day a student’s post count reaches 10, 15, 30, 35, 50, 55, 70, 75, 90 or 100.
         </Empty>
       ) : (
         <div className="card overflow-x-auto">

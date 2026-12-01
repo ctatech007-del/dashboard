@@ -21,7 +21,7 @@ test('stamp texts match the brief word for word', () => {
 });
 
 test('reward steps from the brief', () => {
-  assert.deepEqual(REWARD_STEPS, [10, 15, 30, 35, 50, 55, 70, 75, 90, 95, 100]);
+  assert.deepEqual(REWARD_STEPS, [10, 15, 30, 35, 50, 55, 70, 75, 90, 100]);
 });
 
 test('machine-readable lines in the client\'s format: 44 characters, the handle as one word', () => {

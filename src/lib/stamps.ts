@@ -49,7 +49,7 @@ export const COLLECT_ROWS: string[][] = [
   ['boarding_pass', 'jet_setter', 'frequent_flyer', 'around_the_world'],
 ];
 
-export const REWARD_STEPS = [10, 15, 30, 35, 50, 55, 70, 75, 90, 95, 100];
+export const REWARD_STEPS = [10, 15, 30, 35, 50, 55, 70, 75, 90, 100];
 
 /**
  * Passport machine-readable lines, 44 characters each, as the client specified:
