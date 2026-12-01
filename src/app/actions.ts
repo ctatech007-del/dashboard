@@ -10,7 +10,7 @@ import { REWARD_STEPS } from '@/lib/stamps';
 export type FormState = { error?: string; message?: string } | undefined;
 
 const cleanHandle = (h: string) =>
-  h.trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/[/?#].*$/, '')
+  h.trim().replace(/^(https?:\/\/)?(www\.)?instagram\.com\//i, '').replace(/[/?#].*$/, '')
     .replace(/^@/, '').toLowerCase();
 const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
 
