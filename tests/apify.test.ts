@@ -7,6 +7,8 @@ import {
 test('cleanHandle strips urls, @ and case', () => {
   assert.equal(cleanHandle('https://www.instagram.com/Travel.Riya/?hl=en'), 'travel.riya');
   assert.equal(cleanHandle(' @Riya_Goes '), 'riya_goes');
+  assert.equal(cleanHandle('www.instagram.com/HerSlowTrails'), 'herslowtrails');
+  assert.equal(cleanHandle('https://www.instagram.com/x_y?igsh=abc&utm_source=qr'), 'x_y');
 });
 
 test('post types', () => {

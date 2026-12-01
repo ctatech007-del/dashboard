@@ -64,7 +64,7 @@ export const LATEST_POSTS_LIMIT = 12;
 export function cleanHandle(input: string): string {
   return input
     .trim()
-    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
+    .replace(/^(https?:\/\/)?(www\.)?instagram\.com\//i, '')
     .replace(/[/?#].*$/, '')
     .replace(/^@/, '')
     .toLowerCase();

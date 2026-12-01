@@ -101,7 +101,7 @@ export default async function Roster({
           <h2 className="display text-2xl">Upload a batch</h2>
           <p className="text-sm text-ink-soft mt-1 mb-4">
             CSV with the columns <code>name, handle, batch, start_date</code> (the join date), and optionally{' '}
-            <code>email, heartbeat_url, contract_months, contract_end</code>. Dates as YYYY-MM-DD.
+            <code>email, heartbeat_url, contract_months, contract_end</code>. Dates as YYYY-MM-DD or YYYY/MM/DD. The headings <code>instagram, Join Date, Contract Ends, Contract Length</code> also work.
             Handles already on the roster are skipped.
           </p>
           <ActionForm action={uploadCsv} submit="Upload CSV">

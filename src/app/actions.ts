@@ -221,8 +221,15 @@ export async function uploadCsv(_: FormState, form: FormData): Promise<FormState
   if (!(file instanceof File) || !file.size) return { error: 'Choose a CSV file first.' };
 
   const rows = parseCsv(await file.text());
-  const header = (rows.shift() ?? []).map((h) => h.toLowerCase().replace(/\s+/g, '_'));
+  // Also accepts the team's own export headings (instagram, Join Date, Contract Ends, Contract Length).
+  const alias: Record<string, string> = { instagram: 'handle', ig_handle: 'handle', join_date: 'start_date',
+    contract_ends: 'contract_end', contract_length: 'contract_months' };
+  const header = (rows.shift() ?? []).map((h) => {
+    const k = h.trim().toLowerCase().replace(/\s+/g, '_');
+    return alias[k] ?? k;
+  });
   const col = (n: string) => header.indexOf(n);
+  const day = (d = '') => d.trim().replace(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/, (_, y, m, dd) => `${y}-${m.padStart(2, '0')}-${dd.padStart(2, '0')}`);
   const [iName, iHandle, iBatch, iStart] = ['name', 'handle', 'batch', 'start_date'].map(col);
   // Optional columns
   const [iHeartbeat, iMonths, iEnd, iEmail] = ['heartbeat_url', 'contract_months', 'contract_end', 'email'].map(col);
@@ -235,20 +242,22 @@ export async function uploadCsv(_: FormState, form: FormData): Promise<FormState
   const batches = new Map<string, string>();
   for (const [n, r] of rows.entries()) {
     const line = n + 2;
-    const name = r[iName], handle = cleanHandle(r[iHandle] ?? ''), batch = r[iBatch], start = r[iStart];
-    const bad = [!name && 'name missing', !handle && 'handle missing', !batch && 'batch missing',
+    const name = r[iName]?.trim(), handle = cleanHandle(r[iHandle] ?? ''), batch = r[iBatch]?.trim(), start = day(r[iStart]);
+    const notProfile = handle && (!/^[a-z0-9._]{1,30}$/.test(handle) || ['reel', 'reels', 'p', 'stories', 'tv'].includes(handle));
+    const bad = [!name && 'name missing', !handle && 'handle missing',
+      notProfile && `"${r[iHandle]?.trim()}" isn’t an Instagram profile`, !batch && 'batch missing',
       !isDate(start ?? '') && (start ? `start_date "${start}" isn’t YYYY-MM-DD` : 'start_date missing')].filter(Boolean);
     if (bad.length) { problems.push(`row ${line}: ${bad.join(', ')}`); continue; }
     if (!batches.has(batch)) batches.set(batch, (await batchId(db, batch))!);
     const months = iMonths >= 0 && r[iMonths] ? Number(r[iMonths]) : null;
-    const end = iEnd >= 0 && r[iEnd] ? r[iEnd] : null;
+    const end = iEnd >= 0 && r[iEnd]?.trim() ? day(r[iEnd]) : null;
     if ((months !== null && !(Number.isInteger(months) && months > 0)) || (end && !isDate(end))) {
       problems.push(`row ${line}: invalid contract`); continue;
     }
     const { error } = await db.from('students').insert({
       name, ig_handle: handle, batch_id: batches.get(batch), start_date: start,
       heartbeat_url: iHeartbeat >= 0 ? r[iHeartbeat] || null : null, contract_months: months, contract_end: end,
-      email: iEmail >= 0 ? r[iEmail]?.toLowerCase() || null : null,
+      email: iEmail >= 0 ? r[iEmail]?.trim().toLowerCase() || null : null,
     });
     if (error) problems.push(`row ${line}: ${error.code === '23505' ? `@${handle} already on the roster` : error.message}`);
     else added++;
