@@ -42,13 +42,13 @@ test('logins become IST days', () => {
 
 test('reward message: first name, step, rich text, no HTML injection', () => {
   assert.equal(rewardMessage('Hi {name}! {step} posts <3\n\nClaim it here.', 'Riya Sharma', 15),
-    '<p>Hi Riya! 15 posts &lt;3</p><p>Claim it here.</p>');
+    '<p>Hi Riya! 15 posts &lt;3</p><p><br></p><p>Claim it here.</p>');
 });
 
 test('reward message as the client wrote it: {first_name}, post number and the prize link', () => {
   const t = 'Hi {first_name},\n\nCongrats on reaching post #{step}!\n\nHere\'s your prize 🎁 👉 {claim}';
   assert.equal(rewardMessage(t, 'Riya Sharma', 30, 'https://travelamore.notion.site/p/Music?x=1&y=2'),
-    '<p>Hi Riya,</p><p>Congrats on reaching post #30!</p>'
+    '<p>Hi Riya,</p><p><br></p><p>Congrats on reaching post #30!</p><p><br></p>'
     + '<p>Here\'s your prize 🎁 👉 <a href="https://travelamore.notion.site/p/Music?x=1&amp;y=2">Click here to claim it</a></p>');
   assert.equal(rewardMessage('Hi {{first_name}}', 'Riya Sharma', 10), '<p>Hi Riya</p>');
   // Held back until that milestone has a prize link

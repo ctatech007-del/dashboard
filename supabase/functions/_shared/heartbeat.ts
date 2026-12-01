@@ -67,7 +67,8 @@ export function rewardMessage(template: string, name: string, step: number, link
   const text = esc(template.replaceAll('{{first_name}}', first).replaceAll('{first_name}', first)
     .replaceAll('{name}', first).replaceAll('{step}', String(step)));
   const claim = link ? `<a href="${esc(link)}">Click here to claim it</a>` : 'Click here to claim it';
-  return text.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>').replaceAll('{claim}', claim)}</p>`).join('');
+  // Heartbeat shows paragraphs without space between them, so a blank line becomes an empty line
+  return text.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>').replaceAll('{claim}', claim)}</p>`).join('<p><br></p>');
 }
 
 /** A reward can go out once its text needs no link, or its milestone has one. */

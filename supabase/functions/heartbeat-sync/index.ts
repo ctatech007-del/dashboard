@@ -1,5 +1,6 @@
 // Every 3 hours: match students to Heartbeat members, record "last seen" and active days, and (when
 // switched on in Settings) send reward messages. POST {"dry": true} only reads and reports.
+// POST {"test_to": "email", "step": 10} sends that one reward message to that member only, as a test.
 import { authorized, db, errorText, json } from '../_shared/env.ts';
 import { type HbMember, istDay, matchMembers, rewardMessage, rewardReady } from '../_shared/heartbeat.ts';
 
@@ -11,17 +12,31 @@ async function hb(path: string, init: RequestInit = {}) {
   const res = await fetch(`${API}${path}`, {
     ...init, headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   });
-  if (!res.ok) throw new Error(`Heartbeat ${path}: ${res.status} ${(await res.text()).slice(0, 200)}`);
-  return res.json();
+  const body = await res.text();
+  if (!res.ok) throw new Error(`Heartbeat ${path}: ${res.status} ${body.slice(0, 200)}`);
+  // Sending a message answers with an empty body: that is a success, not an error
+  return body ? JSON.parse(body) : null;
 }
 
 Deno.serve(async (req) => {
   if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
   if (!KEY) return json({ error: 'HEARTBEAT_API_KEY is not set' }, 500);
-  const { dry = false } = await req.json().catch(() => ({}));
+  const { dry = false, test_to, step: testStep = 10 } = await req.json().catch(() => ({}));
 
   try {
     const members = (await hb('/users')) as HbMember[];
+
+    // A test message to one member (the team checks how it looks in Heartbeat before switching on).
+    if (test_to) {
+      const m = members.find((x) => x.email?.toLowerCase() === String(test_to).trim().toLowerCase());
+      if (!m) return json({ error: `No member with the email ${test_to} in this community` }, 404);
+      const { data: c } = await db.from('settings').select('reward_message, reward_links').single();
+      const links = (c?.reward_links ?? {}) as Record<string, string>;
+      await hb('/directMessages', {
+        method: 'PUT', body: JSON.stringify({ to: m.id, text: rewardMessage(c!.reward_message, m.name ?? 'there', Number(testStep), links[String(testStep)]) }),
+      });
+      return json({ test: true, sent_to: m.name ?? m.id, step: Number(testStep), link: Boolean(links[String(testStep)]) });
+    }
     const { data: students, error } = await db.from('students')
       .select('id, name, ig_handle, email, heartbeat_user_id, heartbeat_last_login')
       .in('status', ['active', 'paused']);
