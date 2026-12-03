@@ -272,13 +272,6 @@ export async function uploadCsv(_: FormState, form: FormData): Promise<FormState
 // ───────────── settings ─────────────
 export async function saveSettings(_: FormState, form: FormData): Promise<FormState> {
   const { db } = await teamClient();
-  const threshold = Number(form.get('streak_threshold'));
-  const milestones = String(form.get('milestones') ?? '')
-    .split(/[,\s]+/).filter(Boolean).map(Number);
-  if (!Number.isInteger(threshold) || threshold < 1) return { error: 'Streak threshold must be 1 or more.' };
-  if (!milestones.length || milestones.some((m) => !Number.isInteger(m) || m < 1)) {
-    return { error: 'Milestones must be whole numbers, separated by commas.' };
-  }
   const sheetRaw = String(form.get('sheet_id') ?? '').trim();
   const sheet_id = sheetRaw.match(/\/d\/([\w-]+)/)?.[1] ?? (sheetRaw || null);
   // A trigger on settings moves the pg_cron job to the new time.
@@ -301,8 +294,6 @@ export async function saveSettings(_: FormState, form: FormData): Promise<FormSt
   }
 
   const { error } = await db.from('settings').update({
-    streak_threshold: threshold,
-    milestones: [...new Set(milestones)].sort((a, b) => a - b),
     sheet_id, scrape_cron, alert_emails, reward_messages, reward_links, ...(reward_message ? { reward_message } : {}),
     updated_at: new Date().toISOString(),
   }).eq('id', 1);
