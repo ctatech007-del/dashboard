@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { supabase, teamClient } from '@/lib/supabase';
-import { istToCron, parseCsv } from '@/lib/format';
+import { istToCron, parseCsv, parseDay, parseMonth } from '@/lib/format';
 import { callFunction } from '@/lib/functions';
 import { REWARD_STEPS } from '@/lib/stamps';
 
@@ -133,83 +133,100 @@ export async function deleteNote(form: FormData) {
 }
 
 // ───────────── roster ─────────────
-async function batchId(db: Awaited<ReturnType<typeof supabase>>, name: string) {
-  const { data } = await db.from('batches').upsert({ name: name.trim() }, { onConflict: 'name' })
-    .select('id').single();
-  return data?.id as string | undefined;
+// The roster has eight columns: name, Instagram handle, Heartbeat e-mail, intake (= the batch, see the
+// students_intake_batch trigger), join date, contract end, contract length and status.
+const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const STATUS_WORDS: Record<string, string> = { active: 'active', former: 'left', left: 'left', refund: 'refunded', refunded: 'refunded', removed: 'removed', paused: 'paused' };
+const ROSTER_FIELDS = ['name', 'ig_handle', 'email', 'intake_month', 'start_date', 'contract_end', 'contract_months', 'status'] as const;
+export type RosterField = typeof ROSTER_FIELDS[number];
+
+/** One roster value as typed → what the database stores, or an error to show. */
+function rosterValue(field: RosterField, raw: string): { value: string | number | null } | { error: string } {
+  const v = raw.trim();
+  switch (field) {
+    case 'name': return v ? { value: v } : { error: 'Name can’t be empty.' };
+    case 'ig_handle': {
+      const h = cleanHandle(v);
+      if (!h) return { error: 'Instagram handle can’t be empty.' };
+      if (!/^[a-z0-9._]{1,30}$/.test(h) || ['reel', 'reels', 'p', 'stories', 'tv'].includes(h)) return { error: `“${v}” isn’t an Instagram profile.` };
+      return { value: h };
+    }
+    case 'email':
+      if (!v) return { value: null };
+      return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? { value: v.toLowerCase() } : { error: `“${v}” doesn’t look like an email.` };
+    case 'intake_month': {
+      if (!v) return { error: 'Intake can’t be empty, e.g. Jan 2027.' };
+      const m = parseMonth(v);
+      return m ? { value: m } : { error: `Intake “${v}” isn’t a month, e.g. Jan 2027.` };
+    }
+    case 'start_date': {
+      const d = parseDay(v);
+      return d ? { value: d } : { error: `Join date “${v}” isn’t DD.MM.YYYY.` };
+    }
+    case 'contract_end': {
+      if (!v) return { value: null };
+      const d = parseDay(v);
+      return d ? { value: d } : { error: `Contract end “${v}” isn’t DD.MM.YYYY.` };
+    }
+    case 'contract_months': {
+      if (!v) return { value: null };
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1 && n <= 60 ? { value: n } : { error: 'Contract length is a number of months, e.g. 6 or 12.' };
+    }
+    case 'status': {
+      const s = STATUS_WORDS[v.toLowerCase()];
+      return s ? { value: s } : { error: `Status “${v}” should be Active, Former, Refund or Removed.` };
+    }
+  }
 }
 
-/** Optional master data shared by the add and edit forms. The contract end is entered by hand. */
-function masterData(form: FormData): { error: string } | { data: Record<string, unknown> } {
-  const text = (k: string) => String(form.get(k) ?? '').trim();
-  const heartbeat_url = text('heartbeat_url') || null;
-  if (heartbeat_url && !/^https:\/\/\S+$/.test(heartbeat_url)) return { error: 'The Heartbeat link should start with https://' };
-  const months = text('contract_months');
-  const contract_months = months ? Number(months) : null;
-  if (contract_months !== null && (!Number.isInteger(contract_months) || contract_months < 1 || contract_months > 60)) {
-    return { error: 'Contract length is a number of months, e.g. 6 or 12.' };
+/** A student's row as typed in the add form or a CSV line → insert values, or what's wrong. */
+function rosterRow(get: (f: RosterField) => string | undefined) {
+  const row: Record<string, unknown> = {};
+  const problems: string[] = [];
+  for (const f of ROSTER_FIELDS) {
+    const raw = get(f) ?? '';
+    if (!raw.trim() && (f === 'intake_month' || f === 'status')) continue;   // defaults: from the join date, and Active
+    const r = rosterValue(f, raw);
+    if ('error' in r) problems.push(r.error); else row[f] = r.value;
   }
-  const contract_end = text('contract_end') || null;
-  const email = text('email').toLowerCase() || null;
-  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: 'That email doesn’t look right.' };
-  const leave = text('leave_date') || null;
-  const intake = text('intake_month');
-  if ([contract_end, leave].some((d) => d && !isDate(d)) || (intake && !/^\d{4}-\d{2}$/.test(intake))) {
-    return { error: 'One of the dates isn’t valid.' };
-  }
-  const data: Record<string, unknown> = { heartbeat_url, contract_months, contract_end, leave_date: leave, email };
-  if (form.has('intake_month')) data.intake_month = intake ? `${intake}-01` : null;
-  return { data };
+  if (row.status === 'left' || row.status === 'refunded') row.leave_date = todayIst();
+  return { row, problems };
 }
-const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
 export async function addStudent(_: FormState, form: FormData): Promise<FormState> {
   const { db } = await teamClient();
-  const name = String(form.get('name') ?? '').trim();
-  const handle = cleanHandle(String(form.get('handle') ?? ''));
-  const batch = String(form.get('batch') ?? '').trim();
-  const start = String(form.get('start_date') ?? '');
-  if (!name || !handle || !batch || !isDate(start)) return { error: 'Fill in name, handle, batch and join date.' };
-  const extra = masterData(form);
-  if ('error' in extra) return extra;
-
-  const batch_id = await batchId(db, batch);
-  const { error } = await db.from('students').insert({
-    name, ig_handle: handle, batch_id, start_date: start, ...extra.data,
-  });
-  if (error) return { error: error.code === '23505' ? `@${handle} is already on the roster.` : error.message };
+  const { row, problems } = rosterRow((f) => String(form.get(f) ?? ''));
+  if (problems.length) return { error: problems.join(' ') };
+  const { error } = await db.from('students').insert(row);
+  if (error) return { error: error.code === '23505' ? `@${row.ig_handle} is already on the roster.` : error.message };
   revalidatePath('/', 'layout');
-  return { message: `Added ${name} (@${handle}).` };
+  return { message: `Added ${row.name} (@${row.ig_handle}).` };
 }
 
-export async function updateStudent(_: FormState, form: FormData): Promise<FormState> {
+/** Edits from the roster grid: one or more cells, e.g. a value dragged down several rows. */
+export async function updateRoster(changes: { id: string; field: RosterField; value: string }[]): Promise<FormState> {
   const { db } = await teamClient();
-  const id = String(form.get('id'));
-  const { data: before } = await db.from('students').select('ig_handle').eq('id', id).single();
-  if (!before) return { error: 'Student not found.' };
-
-  const handle = cleanHandle(String(form.get('handle') ?? before.ig_handle));
-  const start = String(form.get('start_date') ?? '');
-  const status = String(form.get('status') ?? 'active');
-  if (!isDate(start)) return { error: 'Join date must be a valid date.' };
-  if (!['active', 'paused', 'left', 'removed'].includes(status)) return { error: 'Unknown status.' };
-  const extra = masterData(form);
-  if ('error' in extra) return extra;
-  // Leaving: stop scraping from that day, keep all history.
-  if (status === 'left' && !extra.data.leave_date) extra.data.leave_date = todayIst();
-  if (status === 'active') extra.data.leave_date = null;
-
-  const batch_id = await batchId(db, String(form.get('batch') ?? ''));
-  const { error } = await db.from('students').update({
-    name: String(form.get('name') ?? '').trim(), ig_handle: handle, batch_id,
-    start_date: start, status, ...extra.data, updated_at: new Date().toISOString(),
-  }).eq('id', id);
-  if (error) return { error: error.code === '23505' ? `@${handle} is already on the roster.` : error.message };
-
-  if (handle !== before.ig_handle) {
-    await db.from('handle_history').insert({
-      student_id: id, old_handle: before.ig_handle, new_handle: handle, detected_by: 'team',
-    });
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const c of changes) {
+    if (!ROSTER_FIELDS.includes(c.field)) return { error: 'That column can’t be edited.' };
+    const r = rosterValue(c.field, c.value);
+    if ('error' in r) return r;
+    byId.set(c.id, { ...(byId.get(c.id) ?? {}), [c.field]: r.value });
+  }
+  for (const [id, patch] of byId) {
+    const { data: before } = await db.from('students').select('ig_handle, status, leave_date').eq('id', id).single();
+    if (!before) return { error: 'Student not found.' };
+    // Leaving or refunded: stop scraping from that day, keep all history. Back to active: no leave date.
+    if (patch.status && patch.status !== before.status) {
+      if (['left', 'refunded'].includes(String(patch.status)) && !before.leave_date) patch.leave_date = todayIst();
+      if (patch.status === 'active') patch.leave_date = null;
+    }
+    const { error } = await db.from('students').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id);
+    if (error) return { error: error.code === '23505' ? `@${patch.ig_handle} is already on the roster.` : error.message };
+    if (patch.ig_handle && patch.ig_handle !== before.ig_handle) {
+      await db.from('handle_history').insert({ student_id: id, old_handle: before.ig_handle, new_handle: patch.ig_handle, detected_by: 'team' });
+    }
   }
   revalidatePath('/', 'layout');
   return { message: 'Saved.' };
@@ -221,45 +238,27 @@ export async function uploadCsv(_: FormState, form: FormData): Promise<FormState
   if (!(file instanceof File) || !file.size) return { error: 'Choose a CSV file first.' };
 
   const rows = parseCsv(await file.text());
-  // Also accepts the team's own export headings (instagram, Join Date, Contract Ends, Contract Length).
-  const alias: Record<string, string> = { instagram: 'handle', ig_handle: 'handle', join_date: 'start_date',
-    contract_ends: 'contract_end', contract_length: 'contract_months' };
-  const header = (rows.shift() ?? []).map((h) => {
-    const k = h.trim().toLowerCase().replace(/\s+/g, '_');
-    return alias[k] ?? k;
-  });
-  const col = (n: string) => header.indexOf(n);
-  const day = (d = '') => d.trim().replace(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/, (_, y, m, dd) => `${y}-${m.padStart(2, '0')}-${dd.padStart(2, '0')}`);
-  const [iName, iHandle, iBatch, iStart] = ['name', 'handle', 'batch', 'start_date'].map(col);
-  // Optional columns
-  const [iHeartbeat, iMonths, iEnd, iEmail] = ['heartbeat_url', 'contract_months', 'contract_end', 'email'].map(col);
-  if ([iName, iHandle, iBatch, iStart].includes(-1)) {
-    return { error: 'The CSV needs these columns: name, handle, batch, start_date (YYYY-MM-DD).' };
+  // The roster's own headings, plus older ones (handle, instagram, start_date, contract ends …).
+  const alias: Record<string, RosterField> = {
+    name: 'name', ig_handle: 'ig_handle', handle: 'ig_handle', instagram: 'ig_handle',
+    'heartbeat_e-mail': 'email', heartbeat_email: 'email', email: 'email', 'e-mail': 'email',
+    intake: 'intake_month', intake_month: 'intake_month',
+    join_date: 'start_date', start_date: 'start_date', contract_ends: 'contract_end', contract_end: 'contract_end',
+    contract_length: 'contract_months', contract_months: 'contract_months', status: 'status',
+  };
+  const header = (rows.shift() ?? []).map((h) => alias[h.trim().toLowerCase().replace(/\s+/g, '_')]);
+  if (!header.includes('name') || !header.includes('ig_handle') || !header.includes('start_date')) {
+    return { error: 'The CSV needs at least the columns Name, IG Handle and Join date.' };
   }
 
   const problems: string[] = [];
   let added = 0;
-  const batches = new Map<string, string>();
   for (const [n, r] of rows.entries()) {
-    const line = n + 2;
-    const name = r[iName]?.trim(), handle = cleanHandle(r[iHandle] ?? ''), batch = r[iBatch]?.trim(), start = day(r[iStart]);
-    const notProfile = handle && (!/^[a-z0-9._]{1,30}$/.test(handle) || ['reel', 'reels', 'p', 'stories', 'tv'].includes(handle));
-    const bad = [!name && 'name missing', !handle && 'handle missing',
-      notProfile && `"${r[iHandle]?.trim()}" isn’t an Instagram profile`, !batch && 'batch missing',
-      !isDate(start ?? '') && (start ? `start_date "${start}" isn’t YYYY-MM-DD` : 'start_date missing')].filter(Boolean);
-    if (bad.length) { problems.push(`row ${line}: ${bad.join(', ')}`); continue; }
-    if (!batches.has(batch)) batches.set(batch, (await batchId(db, batch))!);
-    const months = iMonths >= 0 && r[iMonths] ? Number(r[iMonths]) : null;
-    const end = iEnd >= 0 && r[iEnd]?.trim() ? day(r[iEnd]) : null;
-    if ((months !== null && !(Number.isInteger(months) && months > 0)) || (end && !isDate(end))) {
-      problems.push(`row ${line}: invalid contract`); continue;
-    }
-    const { error } = await db.from('students').insert({
-      name, ig_handle: handle, batch_id: batches.get(batch), start_date: start,
-      heartbeat_url: iHeartbeat >= 0 ? r[iHeartbeat] || null : null, contract_months: months, contract_end: end,
-      email: iEmail >= 0 ? r[iEmail]?.trim().toLowerCase() || null : null,
-    });
-    if (error) problems.push(`row ${line}: ${error.code === '23505' ? `@${handle} already on the roster` : error.message}`);
+    if (r.every((c) => !c.trim())) continue;
+    const { row, problems: bad } = rosterRow((f) => { const i = header.indexOf(f); return i >= 0 ? r[i] : undefined; });
+    if (bad.length) { problems.push(`row ${n + 2}: ${bad.join(' ')}`); continue; }
+    const { error } = await db.from('students').insert(row);
+    if (error) problems.push(`row ${n + 2}: ${error.code === '23505' ? `@${row.ig_handle} already on the roster` : error.message}`);
     else added++;
   }
   revalidatePath('/', 'layout');
@@ -284,20 +283,37 @@ export async function saveSettings(_: FormState, form: FormData): Promise<FormSt
 
   const reward_messages = form.get('reward_messages') === 'on';
   const reward_message = String(form.get('reward_message') ?? '').trim();
-  if (reward_messages && !reward_message) return { error: 'Write the reward message before switching it on.' };
-  const reward_links: Record<string, string> = {};
-  for (const n of REWARD_STEPS) {
-    const v = String(form.get(`reward_link_${n}`) ?? '').trim();
-    if (!v) continue;
-    if (!/^https?:\/\/\S+$/.test(v)) return { error: `The prize link for post ${n} doesn’t look like a web address.` };
-    reward_links[String(n)] = v;
+  // One row per milestone: its prize, link and own text (empty = the default message)
+  let rows: { step: number; enabled: boolean; prize: string | null; link: string | null; message: string | null }[];
+  try {
+    rows = (JSON.parse(String(form.get('reward_rows') ?? '[]')) as Record<string, unknown>[]).map((r) => ({
+      step: Number(r.step), enabled: r.enabled !== false,
+      prize: String(r.prize ?? '').trim() || null, link: String(r.link ?? '').trim() || null,
+      message: String(r.message ?? '').trim() || null,
+    }));
+  } catch { return { error: 'The reward messages couldn’t be read. Reload the page and try again.' }; }
+  for (const r of rows) {
+    if (!REWARD_STEPS.includes(r.step)) return { error: `Post ${r.step} isn’t a reward step.` };
+    if (rows.filter((x) => x.step === r.step).length > 1) return { error: `Post ${r.step} has two messages. Keep one.` };
+    if (r.link && !/^https?:\/\/\S+$/.test(r.link)) return { error: `The prize link for post ${r.step} doesn’t look like a web address.` };
+  }
+  if (!reward_message && rows.some((r) => r.enabled && !r.message)) {
+    return { error: 'Write the default message, or give every message its own text.' };
   }
 
   const { error } = await db.from('settings').update({
-    sheet_id, scrape_cron, alert_emails, reward_messages, reward_links, ...(reward_message ? { reward_message } : {}),
+    sheet_id, scrape_cron, alert_emails, reward_messages, ...(reward_message ? { reward_message } : {}),
     updated_at: new Date().toISOString(),
   }).eq('id', 1);
   if (error) return { error: error.message };
+  const now = new Date().toISOString();
+  if (rows.length) {
+    const { error: e } = await db.from('reward_messages').upsert(rows.map((r) => ({ ...r, updated_at: now })), { onConflict: 'step' });
+    if (e) return { error: e.message };
+  }
+  const { error: d } = await db.from('reward_messages').delete()
+    .not('step', 'in', `(${rows.length ? rows.map((r) => r.step).join(',') : '0'})`);
+  if (d) return { error: d.message };
   revalidatePath('/', 'layout');
   return { message: 'Saved. New rules apply from the next scrape or re-run.' };
 }
@@ -306,10 +322,17 @@ export async function saveSettings(_: FormState, form: FormData): Promise<FormSt
 export async function markRewardSent(form: FormData) {
   const { db, user } = await teamClient();
   const sent = form.get('undo') !== '1';
-  await db.from('rewards').update({
+  const student_id = String(form.get('student_id')), step = Number(form.get('step'));
+  // Keep why it wasn't sent automatically, so the Sent list still shows it
+  const reason = String(form.get('reason') ?? '');
+  const { data: r } = await db.from('rewards').select('held_reason').eq('student_id', student_id).eq('step', step).single();
+  const held_reason = r?.held_reason
+    ?? (sent && ['auto_off', 'no_message', 'no_heartbeat', 'failed'].includes(reason) ? reason : null);
+  const { error } = await db.from('rewards').update({
     sent_at: sent ? new Date().toISOString() : null, sent_by: sent ? user.email : null,
-    note: String(form.get('note') ?? '').trim() || null,
-  }).eq('student_id', String(form.get('student_id'))).eq('step', Number(form.get('step')));
+    note: String(form.get('note') ?? '').trim() || null, held_reason,
+  }).eq('student_id', student_id).eq('step', step);
+  if (error) console.error('markRewardSent', error.message);
   revalidatePath('/rewards');
 }
 

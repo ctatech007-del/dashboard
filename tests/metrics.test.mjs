@@ -557,3 +557,40 @@ test('reward messages: switching them on records when, for held messages to go o
   assert.ok(s.reward_messages_since);
   await db.exec(`update settings set reward_messages = false where id = 1`);
 });
+
+test('intake is the batch: a new student without a batch, and a changed intake, follow the intake month', async () => {
+  const { rows: [a] } = await db.query(
+    `insert into students (name, ig_handle, start_date, intake_month) values ('Intake A', 'intake_a', '2027-01-03', '2027-01-01') returning id, batch_id`);
+  const b = await one(`select name, intake_month::text m from batches where id = $1`, [a.batch_id]);
+  assert.deepEqual(b, { name: 'Jan 2027', m: '2027-01-01' });
+  // Default intake (join date rounded to the nearest 1st) also picks the batch
+  const { rows: [c] } = await db.query(
+    `insert into students (name, ig_handle, start_date) values ('Intake C', 'intake_c', '2027-01-28') returning batch_id`);
+  assert.equal((await one(`select name from batches where id = $1`, [c.batch_id])).name, 'Feb 2027');
+  // Same month again: same batch, no duplicate
+  const { rows: [d] } = await db.query(
+    `insert into students (name, ig_handle, start_date, intake_month) values ('Intake D', 'intake_d', '2027-01-10', '2027-01-01') returning batch_id`);
+  assert.equal(d.batch_id, a.batch_id);
+  // Changing the intake moves the student
+  await db.query(`update students set intake_month = '2027-02-01' where id = $1`, [a.id]);
+  assert.equal((await one(`select batch_id from students where id = $1`, [a.id])).batch_id, c.batch_id);
+  // Any other edit leaves the batch alone
+  await db.query(`update students set name = 'Intake A2' where id = $1`, [a.id]);
+  assert.equal((await one(`select batch_id from students where id = $1`, [a.id])).batch_id, c.batch_id);
+  await db.exec(`update students set status = 'removed' where ig_handle in ('intake_a', 'intake_c', 'intake_d')`);
+});
+
+test('refunded students are kept but not active', async () => {
+  const { rows: [s] } = await db.query(
+    `insert into students (name, ig_handle, start_date, status) values ('Refund R', 'refund_r', '2027-01-03', 'refunded') returning status`);
+  assert.equal(s.status, 'refunded');
+  await db.exec(`update students set status = 'removed' where ig_handle = 'refund_r'`);
+});
+
+test('reward messages per milestone: only known steps, and links must be web addresses', async () => {
+  await db.exec(`delete from reward_messages; insert into reward_messages (step, prize, link) values (10, 'Tool List', 'https://a.example/10')`);
+  await assert.rejects(db.exec(`insert into reward_messages (step) values (95)`));
+  await assert.rejects(db.exec(`insert into reward_messages (step, link) values (15, 'not a link')`));
+  await assert.rejects(db.exec(`update rewards set held_reason = 'whatever'`));
+  await db.exec(`delete from reward_messages`);
+});

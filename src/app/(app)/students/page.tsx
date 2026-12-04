@@ -21,10 +21,10 @@ export default async function Students({ searchParams }: {
   const show = sp.show ?? 'active', q = sp.q ?? '';
   const sort = parseSort(sp, KEYS, { key: 'student', dir: 'asc' });
   const all = await studentRows(db);
-  const counts = { active: all.filter((s) => s.status !== 'left').length, former: all.filter((s) => s.status === 'left').length };
+  const counts = { active: all.filter((s) => !['left', 'refunded'].includes(s.status)).length, former: all.filter((s) => ['left', 'refunded'].includes(s.status)).length };
   const needle = q.trim().toLowerCase().replace(/^@/, '');
   const list = sortBy(all
-    .filter((s) => (show === 'all' ? true : show === 'former' ? s.status === 'left' : s.status !== 'left'))
+    .filter((s) => (show === 'all' ? true : show === 'former' ? ['left', 'refunded'].includes(s.status) : !['left', 'refunded'].includes(s.status)))
     .filter((s) => !needle || s.ig_handle.includes(needle) || s.name.toLowerCase().includes(needle)), sort, value);
   const href = sortHref('/students', { show, q });
   const exact = needle && list.length === 1 && list[0].ig_handle === needle;
@@ -68,12 +68,12 @@ export default async function Students({ searchParams }: {
             </thead>
             <tbody>
               {list.map((s, i) => (
-                <tr key={s.id} className={s.status === 'left' ? 'opacity-70' : ''}>
+                <tr key={s.id} className={['left', 'refunded'].includes(s.status) ? 'opacity-70' : ''}>
                   <td className="text-ink-soft tnum">{i + 1}</td>
                   <td><StudentCell id={s.id} handle={s.ig_handle} name={s.name} /></td>
                   <td className="text-right"><Followers s={s} /></td>
                   <td className="text-right"><Growth s={s} /></td>
-                  <td className="text-right tnum font-bold">{s.status === 'left' ? '–' : s.posts30}</td>
+                  <td className="text-right tnum font-bold">{['left', 'refunded'].includes(s.status) ? '–' : s.posts30}</td>
                   <td className="text-right"><NoPost s={s} /></td>
                   <td className="text-right"><LastSeen s={s} /></td>
                   <td className="text-right"><LastContact s={s} /></td>

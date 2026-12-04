@@ -18,7 +18,7 @@ export function Growth({ s }: { s: StudentRow }) {
 
 /** Days without a post: amber from a week, red from two. */
 export function NoPost({ s }: { s: StudentRow }) {
-  if (s.status === 'left' || s.noPostDays === null) return <span className="text-ink-soft">–</span>;
+  if (['left', 'refunded'].includes(s.status) || s.noPostDays === null) return <span className="text-ink-soft">–</span>;
   const d = s.noPostDays;
   return <span className={`font-bold tnum ${d >= 14 ? 'text-bad' : d >= 7 ? 'text-brand' : ''}`}>{d} d</span>;
 }
@@ -46,8 +46,8 @@ export function LastContact({ s }: { s: StudentRow }) {
 }
 
 export function ContractEnds({ s }: { s: StudentRow }) {
-  if (s.status === 'left') {
-    return <span className="text-xs font-bold text-ink-soft uppercase">{s.leave_date ? `Left ${monthYear(s.leave_date)}` : 'Left'}</span>;
+  if (['left', 'refunded'].includes(s.status)) {
+    return <span className="text-xs font-bold text-ink-soft uppercase">{s.status === 'refunded' ? 'Refunded' : s.leave_date ? `Left ${monthYear(s.leave_date)}` : 'Left'}</span>;
   }
   if (s.contractDays === null) return <span className="text-ink-soft">–</span>;
   const d = s.contractDays;

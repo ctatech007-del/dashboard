@@ -2,7 +2,7 @@
 // switched on in Settings) send reward messages. POST {"dry": true} only reads and reports.
 // POST {"test_to": "email", "step": 10} sends that one reward message to that member only, as a test.
 import { authorized, db, errorText, json } from '../_shared/env.ts';
-import { type HbMember, istDay, matchMembers, rewardMessage, rewardReady } from '../_shared/heartbeat.ts';
+import { type HbMember, type RewardMsg, istDay, matchMembers, rewardMessage, rewardText } from '../_shared/heartbeat.ts';
 
 const API = 'https://api.heartbeat.chat/v0';
 const KEY = Deno.env.get('HEARTBEAT_API_KEY');
@@ -30,12 +30,13 @@ Deno.serve(async (req) => {
     if (test_to) {
       const m = members.find((x) => x.email?.toLowerCase() === String(test_to).trim().toLowerCase());
       if (!m) return json({ error: `No member with the email ${test_to} in this community` }, 404);
-      const { data: c } = await db.from('settings').select('reward_message, reward_links').single();
-      const links = (c?.reward_links ?? {}) as Record<string, string>;
+      const { data: c } = await db.from('settings').select('reward_message').single();
+      const { data: msg } = await db.from('reward_messages').select('*').eq('step', Number(testStep)).maybeSingle();
+      const text = rewardText(msg ?? undefined, c?.reward_message ?? '') ?? c?.reward_message ?? '';
       await hb('/directMessages', {
-        method: 'PUT', body: JSON.stringify({ to: m.id, text: rewardMessage(c!.reward_message, m.name ?? 'there', Number(testStep), links[String(testStep)]) }),
+        method: 'PUT', body: JSON.stringify({ to: m.id, text: rewardMessage(text, m.name ?? 'there', Number(testStep), msg?.link, msg?.prize) }),
       });
-      return json({ test: true, sent_to: m.name ?? m.id, step: Number(testStep), link: Boolean(links[String(testStep)]) });
+      return json({ test: true, sent_to: m.name ?? m.id, step: Number(testStep), link: Boolean(msg?.link) });
     }
     const { data: students, error } = await db.from('students')
       .select('id, name, ig_handle, email, heartbeat_user_id, heartbeat_last_login')
@@ -46,7 +47,7 @@ Deno.serve(async (req) => {
     const report = {
       members: members.length, students: students.length, matched: matches.size,
       by: Object.fromEntries(['id', 'email', 'instagram'].map((v) => [v, [...matches.values()].filter((m) => m.via === v).length])),
-      unmatched, logins: 0, messages: 0, held: 0,
+      unmatched, logins: 0, messages: 0, held: 0, failed: 0,
     };
     if (dry) return json({ dry: true, ...report });
 
@@ -69,24 +70,40 @@ Deno.serve(async (req) => {
       report.logins = logins.length;
     }
 
-    // Reward messages: only when switched on, never twice, and only for rewards reached since then (plus
-    // 3 days before, for the day they were switched on). One held back for a missing prize link goes out
-    // as soon as the link is added, however late.
-    const { data: cfg } = await db.from('settings').select('reward_messages, reward_message, reward_links, reward_messages_since').single();
+    // Reward messages: only when switched on, never twice, only for active students, and only for rewards
+    // reached since then (plus 3 days before, for the day they were switched on). Each milestone uses its
+    // own message from Settings. One that can't go out yet keeps the reason, for the Rewards page; a failed
+    // send is retried on the next run. A reward held for a missing message goes out once it is set up.
+    const { data: cfg } = await db.from('settings').select('reward_messages, reward_message, reward_messages_since').single();
     if (cfg?.reward_messages) {
+      const { data: msgRows } = await db.from('reward_messages').select('step, enabled, prize, link, message');
+      const msgs = new Map((msgRows ?? []).map((m) => [m.step, m as RewardMsg]));
       const { data: due } = await db.from('rewards')
-        .select('student_id, step, students!inner(name, heartbeat_user_id)')
-        .is('sent_at', null).not('students.heartbeat_user_id', 'is', null)
+        .select('student_id, step, held_reason, students!inner(name, heartbeat_user_id, status)')
+        .is('sent_at', null).eq('students.status', 'active')
         .gte('reached_at', new Date(Date.parse(cfg.reward_messages_since ?? new Date().toISOString()) - 3 * 864e5).toISOString());
-      const links = (cfg.reward_links ?? {}) as Record<string, string>;
+      const keep = (r: { student_id: string; step: number }, patch: Record<string, unknown>) =>
+        db.from('rewards').update(patch).eq('student_id', r.student_id).eq('step', r.step).is('sent_at', null);
       for (const r of due ?? []) {
-        const st = r.students as unknown as { name: string; heartbeat_user_id: string };
-        if (!rewardReady(cfg.reward_message, links, r.step)) { report.held++; continue; }   // no prize link yet
-        await hb('/directMessages', {
-          method: 'PUT', body: JSON.stringify({ to: st.heartbeat_user_id, text: rewardMessage(cfg.reward_message, st.name, r.step, links[String(r.step)]) }),
-        });
-        await db.from('rewards').update({ sent_at: new Date().toISOString(), sent_by: 'Heartbeat (automatic)' })
-          .eq('student_id', r.student_id).eq('step', r.step).is('sent_at', null);
+        const st = r.students as unknown as { name: string; heartbeat_user_id: string | null };
+        const msg = msgs.get(r.step);
+        const text = rewardText(msg, cfg.reward_message ?? '');
+        const reason = !text ? 'no_message' : !st.heartbeat_user_id ? 'no_heartbeat' : null;
+        if (reason) {
+          if (!r.held_reason) await keep(r, { held_reason: reason });
+          report.held++;
+          continue;
+        }
+        try {
+          await hb('/directMessages', {
+            method: 'PUT', body: JSON.stringify({ to: st.heartbeat_user_id, text: rewardMessage(text!, st.name, r.step, msg?.link, msg?.prize) }),
+          });
+        } catch (e) {
+          await keep(r, { held_reason: 'failed', send_error: errorText(e).slice(0, 300) });
+          report.failed++;
+          continue;
+        }
+        await keep(r, { sent_at: new Date().toISOString(), sent_by: 'Heartbeat (automatic)', send_error: null });
         report.messages++;
         await sleep(150);   // Heartbeat allows 10 requests a second
       }

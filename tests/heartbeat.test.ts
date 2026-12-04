@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { instagramHandle, istDay, matchMembers, rewardMessage, rewardReady } from '../supabase/functions/_shared/heartbeat.ts';
+import { heldReason, instagramHandle, istDay, matchMembers, rewardMessage, rewardText } from '../supabase/functions/_shared/heartbeat.ts';
 
 const student = (id: string, ig: string, email: string | null = null, hb: string | null = null) =>
   ({ id, ig_handle: ig, email, heartbeat_user_id: hb, name: id });
@@ -51,8 +51,26 @@ test('reward message as the client wrote it: {first_name}, post number and the p
     '<p>Hi Riya,</p><p><br></p><p>Congrats on reaching post #30!</p><p><br></p>'
     + '<p>Here\'s your prize 🎁 👉 <a href="https://travelamore.notion.site/p/Music?x=1&amp;y=2">Click here to claim it</a></p>');
   assert.equal(rewardMessage('Hi {{first_name}}', 'Riya Sharma', 10), '<p>Hi Riya</p>');
-  // Held back until that milestone has a prize link
-  assert.equal(rewardReady(t, { 10: 'https://a' }, 10), true);
-  assert.equal(rewardReady(t, { 10: 'https://a' }, 35), false);
-  assert.equal(rewardReady('No link here', {}, 35), true);
+  // {post} and {prize} from the new Settings
+  assert.equal(rewardMessage('Post {post}: {prize}', 'Riya', 10, null, 'Tool List'), '<p>Post 10: Tool List</p>');
+});
+
+test('reward text per milestone: own text, default text, off, or held for a missing link', () => {
+  const def = 'Hi {first_name} 👉 {claim}';
+  const m = (o: object) => ({ step: 10, enabled: true, prize: 'Tool List', link: 'https://a', message: null, ...o });
+  assert.equal(rewardText(m({}), def), def);
+  assert.equal(rewardText(m({ message: 'Own text' }), def), 'Own text');
+  assert.equal(rewardText(m({ enabled: false }), def), null);
+  assert.equal(rewardText(undefined, def), null);
+  assert.equal(rewardText(m({ link: null }), def), null);              // {claim} needs a link
+  assert.equal(rewardText(m({ link: null, message: 'No link' }), def), 'No link');
+  assert.equal(rewardText(m({}), '  '), null);
+});
+
+test('why a reward waits: auto-send off, no message set up, not on Heartbeat', () => {
+  const msg = { step: 10, enabled: true, prize: null, link: 'https://a', message: 'Hi' };
+  assert.equal(heldReason(false, msg, '', true), 'auto_off');
+  assert.equal(heldReason(true, undefined, 'Hi', true), 'no_message');
+  assert.equal(heldReason(true, msg, '', false), 'no_heartbeat');
+  assert.equal(heldReason(true, msg, '', true), null);
 });

@@ -12,6 +12,12 @@ It is being built in phases: 1 daily data foundation (done) · 2 Student Stats r
 `daily_rollup()` and never removed; stamp names/texts live in src/lib/stamps.ts.
 Where the sections below disagree with that brief, the brief wins.
 
+**Team redesign, 4 Dec 2026** (Julian's Loom + demo artifact): Roster is an editable grid (8 columns,
+DD.MM.YYYY dates); **Intake is the batch** (trigger `students_intake_batch` moves a student to their
+intake month's batch); statuses Active / Former (`left`) / Refund (`refunded`) / Removed; reward
+messages are per step in `reward_messages` (default text in `settings.reward_message`), and
+`rewards.held_reason` records why a reward wasn't sent automatically (shown on the Rewards page).
+
 ## Agreed scope (₹45K build — do NOT expand without a change request)
 
 - Scrape each active student's **public** Instagram profile **daily at 06:00 IST**

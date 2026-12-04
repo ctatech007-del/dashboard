@@ -55,23 +55,40 @@ export function matchMembers(students: HbStudent[], members: HbMember[]) {
 /** IST calendar day of a timestamp, e.g. a login at 23:30 UTC is the next day in India. */
 export const istDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-/** Reward message: {name} → first name, {step} → posts; plain text becomes Heartbeat rich text. */
 /**
  * The reward message for one student and milestone, as Heartbeat HTML. In the text: {first_name} (or
- * {name}, {{first_name}}) is their first name, {step} the number of posts, and {claim} becomes a
- * "Click here to claim it" link to that milestone's prize. A blank line starts a new paragraph.
+ * {name}, {{first_name}}) is their first name, {post} (or {step}) the number of posts, {prize} the prize
+ * name, and {claim} becomes a "Click here to claim it" link to that milestone's prize. A blank line
+ * starts a new paragraph.
  */
-export function rewardMessage(template: string, name: string, step: number, link?: string) {
+export function rewardMessage(template: string, name: string, step: number, link?: string | null, prize?: string | null) {
   const first = name.trim().split(/\s+/)[0] || name;
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const text = esc(template.replaceAll('{{first_name}}', first).replaceAll('{first_name}', first)
-    .replaceAll('{name}', first).replaceAll('{step}', String(step)));
+    .replaceAll('{name}', first).replaceAll('{step}', String(step)).replaceAll('{post}', String(step))
+    .replaceAll('{prize}', prize?.trim() || 'your prize'));
   const claim = link ? `<a href="${esc(link)}">Click here to claim it</a>` : 'Click here to claim it';
   // Heartbeat shows paragraphs without space between them, so a blank line becomes an empty line
   return text.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>').replaceAll('{claim}', claim)}</p>`).join('<p><br></p>');
 }
 
-/** A reward can go out once its text needs no link, or its milestone has one. */
-export function rewardReady(template: string, links: Record<string, string>, step: number) {
-  return !template.includes('{claim}') || Boolean(links[String(step)]?.trim());
+/** One milestone's message as set up in Settings. message null = the default message. */
+export interface RewardMsg { step: number; enabled: boolean; prize: string | null; link: string | null; message: string | null }
+export type HeldReason = 'auto_off' | 'no_message' | 'no_heartbeat' | 'failed';
+
+/** The text a milestone sends, or null when it can't go out: switched off, empty, or {claim} without a link. */
+export function rewardText(msg: RewardMsg | undefined, defaultText: string): string | null {
+  if (!msg?.enabled) return null;
+  const text = (msg.message ?? defaultText ?? '').trim();
+  if (!text) return null;
+  if (text.includes('{claim}') && !msg.link?.trim()) return null;
+  return text;
+}
+
+/** Why a reward can't be sent automatically right now, or null when it can. */
+export function heldReason(auto: boolean, msg: RewardMsg | undefined, defaultText: string, onHeartbeat: boolean): HeldReason | null {
+  if (!auto) return 'auto_off';
+  if (!rewardText(msg, defaultText)) return 'no_message';
+  if (!onHeartbeat) return 'no_heartbeat';
+  return null;
 }
