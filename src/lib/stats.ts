@@ -8,10 +8,11 @@ type DB = Awaited<ReturnType<typeof supabase>>;
 
 /** Every row of a query. The API returns at most 1,000 rows per request, so this reads page by page;
  *  the query must have a stable order (end it on a unique column). */
-export async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null }>): Promise<T[]> {
+export async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data } = await page(from, from + 999);
+    const { data, error } = await page(from, from + 999);
+    if (error) throw error;   // a failed page would otherwise show too-low numbers without any sign
     out.push(...(data ?? []));
     if (!data || data.length < 1000) return out;
   }

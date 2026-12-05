@@ -5,6 +5,17 @@ import { authorized, db, json } from '../_shared/env.ts';
 const SA = JSON.parse(Deno.env.get('GOOGLE_SERVICE_ACCOUNT_JSON') ?? '{}');
 const API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
+/** Every row of a query: the API returns at most 1,000 rows per request. Needs a stable order. */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from, from + 999);
+    if (error) throw error;
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
 Deno.serve(async (req) => {
   if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
   const { data: cfg } = await db.from('settings').select('sheet_id').single();
@@ -42,19 +53,19 @@ async function buildTabs(): Promise<Record<string, Row[]>> {
       r.last_milestone ?? '', ist(r.last_post_at), r.last_outcome ?? 'never scraped']);
   }
 
-  const { data: weekly } = await db.from('weekly_stats')
+  const weekly = await allRows((a, b) => db.from('weekly_stats')
     .select('week_start, posts, students!inner(name, ig_handle, status, batches(name))')
     .neq('students.status', 'removed')
-    .order('week_start', { ascending: false });
+    .order('week_start', { ascending: false }).order('student_id').range(a, b));
   tabs['Weekly'] = [['Week starting', 'Name', 'Handle', 'Batch', 'Posts']];
   for (const w of weekly ?? []) {
     const s = w.students as unknown as { name: string; ig_handle: string; batches: { name: string } };
     tabs['Weekly'].push([w.week_start, s.name, `@${s.ig_handle}`, s.batches?.name ?? '', w.posts]);
   }
 
-  const { data: ms } = await db.from('milestones_hit')
+  const ms = await allRows((a, b) => db.from('milestones_hit')
     .select('milestone, reached_at, students!inner(name, ig_handle, batches(name))')
-    .order('reached_at', { ascending: false });
+    .order('reached_at', { ascending: false }).order('student_id').order('milestone').range(a, b));
   tabs['Milestones'] = [['Reached on', 'Name', 'Handle', 'Batch', 'Milestone']];
   for (const m of ms ?? []) {
     const s = m.students as unknown as { name: string; ig_handle: string; batches: { name: string } };
