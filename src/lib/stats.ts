@@ -86,14 +86,15 @@ export async function studentRows(db: DB): Promise<StudentRow[]> {
   const today = istToday();
   const m = monthStart(today);
   const since30 = addDays(today, -30);
-  const [{ data: students }, rows, snaps, { data: notes }, recent] = await Promise.all([
+  const [{ data: students }, rows, snaps, notes, recent] = await Promise.all([
     db.from('leaderboard')
       .select('id, name, ig_handle, status, start_date, last_post_at, last_outcome')
       .neq('status', 'removed'),
     monthRows(db, m, today),
     allRows((a, b) => db.from('follower_snapshots').select('student_id, day, followers')
       .gte('day', addDays(today, -40)).order('day', { ascending: false }).order('student_id').range(a, b)),
-    db.from('student_notes').select('student_id, body, created_at, author').order('created_at', { ascending: false }),
+    allRows((a, b) => db.from('student_notes').select('student_id, body, created_at, author')
+      .order('created_at', { ascending: false }).order('id').range(a, b)),
     allRows((a, b) => db.from('counted_posts').select('student_id, posted_at')
       .gte('posted_at', `${since30}T00:00:00+05:30`).order('id').range(a, b)),
   ]);
@@ -154,9 +155,10 @@ export async function studentRows(db: DB): Promise<StudentRow[]> {
 
 /** Days each student logged in to Heartbeat within [from, to] (IST days). */
 export async function loginDays(db: DB, from: string, to: string) {
-  const { data } = await db.from('heartbeat_logins').select('student_id').gte('day', from).lte('day', to);
+  const data = await allRows((a, b) => db.from('heartbeat_logins').select('student_id')
+    .gte('day', from).lte('day', to).order('student_id').order('day').range(a, b));
   const out = new Map<string, number>();
-  for (const r of data ?? []) out.set(r.student_id, (out.get(r.student_id) ?? 0) + 1);
+  for (const r of data) out.set(r.student_id, (out.get(r.student_id) ?? 0) + 1);
   return out;
 }
 
