@@ -228,6 +228,8 @@ export async function updateRoster(changes: { id: string; field: RosterField; va
       await db.from('handle_history').insert({ student_id: id, old_handle: before.ig_handle, new_handle: patch.ig_handle, detected_by: 'team' });
     }
   }
+  // Posts count from the join date: recount now instead of at the next scrape.
+  if (changes.some((c) => c.field === 'start_date')) await db.rpc('refresh_metrics');
   revalidatePath('/', 'layout');
   return { message: 'Saved.' };
 }

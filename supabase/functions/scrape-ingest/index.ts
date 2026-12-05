@@ -77,6 +77,10 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
 
   const { data: metrics } = await db.from('student_metrics').select('student_id, last_ok_scrape_at');
   const lastOk = new Map((metrics ?? []).map((m) => [m.student_id, m.last_ok_scrape_at]));
+  // How far back to look: since the last good scrape; on a first scrape or a single-student re-scrape,
+  // since the join date, so a join date moved earlier picks up the older posts.
+  const { data: run } = await db.from('scrape_runs').select('student_ids').eq('id', runId).single();
+  const since = (s: Student) => (run?.student_ids?.length ? null : lastOk.get(s.id)) ?? s.start_date;
   const byHandle = new Map(students.map((s) => [cleanHandle(s.ig_handle), s]));
 
   const items = await datasetItems<RawProfile>(resource.defaultDatasetId);
@@ -89,9 +93,7 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
     const student = byHandle.get(handle);
     if (!student) continue; // not one of ours (e.g. handle removed mid-run)
 
-    // First scrape: use the start date, so a busy new student still triggers the overflow pass.
-    const last = lastOk.get(student.id) ?? student.start_date;
-    const parsed = parseProfile(item, new Date(last));
+    const parsed = parseProfile(item, new Date(since(student)));
 
     // Same handle, different Instagram account → someone else now owns this handle.
     if (parsed.igUserId && student.ig_user_id && parsed.igUserId !== student.ig_user_id) {
@@ -131,7 +133,7 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
 
   if (overflow.length) {
     const oldest = overflow
-      .map((s) => lastOk.get(s.id) ?? s.start_date)
+      .map(since)
       .sort()[0];
     await startActor(POST_ACTOR, {
       username: overflow.map((s) => s.ig_handle),
