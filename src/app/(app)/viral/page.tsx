@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
-import { availableMonths, pickMonth } from '@/lib/stats';
+import { allRows, availableMonths, pickMonth } from '@/lib/stats';
 import { followersOn } from '@/lib/period';
 import { parseSort, sortBy } from '@/lib/sort';
 import { MonthPicker } from '@/components/month-picker';
@@ -30,12 +30,13 @@ export default async function ViralReels({ searchParams }: {
   const { data: reels } = await q;
 
   const ids = [...new Set((reels ?? []).map((r) => r.student_id))];
-  const [{ data: who }, { data: snaps }] = ids.length
+  const [{ data: who }, snaps] = ids.length
     ? await Promise.all([
       db.from('students').select('id, name, ig_handle, status').in('id', ids),
-      db.from('follower_snapshots').select('student_id, day, followers').in('student_id', ids).order('day'),
+      allRows((a, b) => db.from('follower_snapshots').select('student_id, day, followers').in('student_id', ids)
+        .order('day').order('student_id').range(a, b)),
     ])
-    : [{ data: [] }, { data: [] }];
+    : [{ data: [] }, []];
   const byId = new Map((who ?? []).map((s) => [s.id, s]));
   const snapsBy = new Map<string, { day: string; followers: number }[]>();
   for (const s of snaps ?? []) snapsBy.set(s.student_id, [...(snapsBy.get(s.student_id) ?? []), s]);

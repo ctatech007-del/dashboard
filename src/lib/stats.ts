@@ -6,6 +6,17 @@ import { addDays, daysBetween, istToday, monthEnd, monthList, monthStart, monthW
 
 type DB = Awaited<ReturnType<typeof supabase>>;
 
+/** Every row of a query. The API returns at most 1,000 rows per request, so this reads page by page;
+ *  the query must have a stable order (end it on a unique column). */
+export async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await page(from, from + 999);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
 export interface MonthRow {
   student_id: string; in_community: boolean; posts: number; reels: number;
   followers_start: number | null; followers_end: number | null; follower_growth: number | null;
@@ -75,15 +86,16 @@ export async function studentRows(db: DB): Promise<StudentRow[]> {
   const today = istToday();
   const m = monthStart(today);
   const since30 = addDays(today, -30);
-  const [{ data: students }, rows, { data: snaps }, { data: notes }, { data: recent }] = await Promise.all([
+  const [{ data: students }, rows, snaps, { data: notes }, recent] = await Promise.all([
     db.from('leaderboard')
       .select('id, name, ig_handle, status, start_date, last_post_at, last_outcome')
       .neq('status', 'removed'),
     monthRows(db, m, today),
-    db.from('follower_snapshots').select('student_id, day, followers')
-      .gte('day', addDays(today, -40)).order('day', { ascending: false }),
+    allRows((a, b) => db.from('follower_snapshots').select('student_id, day, followers')
+      .gte('day', addDays(today, -40)).order('day', { ascending: false }).order('student_id').range(a, b)),
     db.from('student_notes').select('student_id, body, created_at, author').order('created_at', { ascending: false }),
-    db.from('counted_posts').select('student_id, posted_at').gte('posted_at', `${since30}T00:00:00+05:30`),
+    allRows((a, b) => db.from('counted_posts').select('student_id, posted_at')
+      .gte('posted_at', `${since30}T00:00:00+05:30`).order('id').range(a, b)),
   ]);
   const { data: extra } = await db.from('students')
     .select('id, intake_month, leave_date, contract_months, contract_end, heartbeat_url, email, heartbeat_user_id, heartbeat_last_login')

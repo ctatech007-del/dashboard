@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
-import { studentRows } from '@/lib/stats';
+import { allRows, studentRows } from '@/lib/stats';
 import { addDays, boardValue, istToday, move, rank, type Board, type Period } from '@/lib/period';
 import { compact, Empty, PageTitle, RankDot, signed, StudentCell } from '@/components/ui';
 import { parseSort, sortBy } from '@/lib/sort';
@@ -21,9 +21,11 @@ export default async function Leaderboard({ searchParams }: {
 
   const students = (await studentRows(db)).filter((s) => s.status === 'active');
   const ids = students.map((s) => s.id);
-  const [{ data: snaps }, { data: posts }] = await Promise.all([
-    db.from('follower_snapshots').select('student_id, day, followers').in('student_id', ids).gte('day', since).order('day'),
-    db.from('counted_posts').select('student_id, posted_at').in('student_id', ids).gte('posted_at', `${since}T00:00:00+05:30`),
+  const [snaps, posts] = await Promise.all([
+    allRows((a, b) => db.from('follower_snapshots').select('student_id, day, followers').in('student_id', ids).gte('day', since)
+      .order('day').order('student_id').range(a, b)),
+    allRows((a, b) => db.from('counted_posts').select('student_id, posted_at').in('student_id', ids)
+      .gte('posted_at', `${since}T00:00:00+05:30`).order('id').range(a, b)),
   ]);
   const snapsBy = new Map<string, { day: string; followers: number }[]>();
   for (const s of snaps ?? []) snapsBy.set(s.student_id, [...(snapsBy.get(s.student_id) ?? []), s]);
