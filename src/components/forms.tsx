@@ -28,6 +28,17 @@ export function ActionForm({
   );
 }
 
+/** A form that brings its own submit buttons; greys out while saving, result underneath. */
+export function StepForm({ action, children, className = '' }: { action: Action; children: React.ReactNode; className?: string }) {
+  const [state, run, pending] = useActionState(action, undefined);
+  return (
+    <form action={run} className={className}>
+      <fieldset disabled={pending} className={`contents ${pending ? '[&_*]:opacity-70' : ''}`}>{children}</fieldset>
+      {state && <div className="basis-full mt-1"><Result state={state} /></div>}
+    </form>
+  );
+}
+
 export function Result({ state }: { state: FormState }) {
   if (!state) return null;
   return (

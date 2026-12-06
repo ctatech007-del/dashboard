@@ -24,7 +24,7 @@ before(async () => {
   await db.exec(`create schema fake; create function fake.now() returns timestamptz
     language sql as $$ select '${NOW}'::timestamptz $$; set search_path = fake, public, pg_catalog;`);
   for (const fn of ['recompute_metrics()', 'record_views(date, jsonb)', 'freeze_months()', 'daily_rollup()',
-    'award_stamps()', 'hub_student(text)']) {
+    'award_stamps()', 'hub_student(text)', 'sync_tasks()', 'student_health()']) {
     await db.exec(`alter function ${fn} set search_path = fake, public, pg_catalog;`);
   }
 });
@@ -593,4 +593,101 @@ test('reward messages per milestone: only known steps, and links must be web add
   await assert.rejects(db.exec(`insert into reward_messages (step, link) values (15, 'not a link')`));
   await assert.rejects(db.exec(`update rewards set held_reason = 'whatever'`));
   await db.exec(`delete from reward_messages`);
+});
+
+// ───────────── Needs attention and Renewals (follow-up tasks) ─────────────
+const clock = (t) => db.exec(`create or replace function fake.now() returns timestamptz
+  language sql as $$ select '${t}'::timestamptz $$`);
+async function member(handle, { start = '2026-10-01', login, lastPost, contractEnd } = {}) {
+  const s = await student(handle, handle, 'Follow', start);
+  await db.query(`update students set heartbeat_user_id = $2, heartbeat_last_login = $3, contract_end = $4 where id = $1`,
+    [s, `hb_${handle}`, login ? ist(`${login} 10:00`) : null, contractEnd ?? null]);
+  if (lastPost) await post(s, `p_${handle}`, `${lastPost} 10:00`);
+  return s;
+}
+const tasksOf = async (sid, kind = 'checkin') => (await db.query(
+  `select status, label, due_on::text due, reason, closed_at is null open from tasks where student_id = $1 and kind = $2 order by id`,
+  [sid, kind])).rows;
+const healthOf = async (sid) => (await db.query(`select * from student_health() where student_id = $1`, [sid])).rows[0];
+
+test('health: yellow for one signal over 14 days, red for both or 30+; a check-in is due the day it crossed', async () => {
+  // today is 25 Nov
+  const yellow = await member('fu_yellow', { login: '2026-11-20', lastPost: '2026-11-08' });   // 5 d, 17 d
+  const both = await member('fu_both', { login: '2026-11-10', lastPost: '2026-11-10' });       // 15 d, 15 d
+  const long = await member('fu_long', { login: '2026-10-20', lastPost: '2026-11-24' });       // 36 d, 1 d
+  const fine = await member('fu_fine', { login: '2026-11-24', lastPost: '2026-11-24' });
+  const fresh = await member('fu_fresh', { start: '2026-11-20' });                             // joined 5 days ago
+  assert.equal((await healthOf(yellow)).health, 'yellow');
+  assert.equal((await healthOf(both)).health, 'red');
+  assert.equal((await healthOf(long)).health, 'red');
+  assert.equal((await healthOf(fine)).health, 'green');
+  assert.deepEqual([(await healthOf(fresh)).hb_days, (await healthOf(fresh)).post_days], [5, 5]);
+  await db.exec(`select sync_tasks()`);
+  assert.deepEqual(await tasksOf(yellow), [{ status: 'open', label: 'new', due: '2026-11-22', reason: null, open: true }]);
+  assert.equal((await tasksOf(long))[0].due, '2026-11-03');
+  assert.deepEqual(await tasksOf(fine), []);
+  assert.deepEqual(await tasksOf(fresh), []);
+  // Running it again opens nothing twice
+  await db.exec(`select sync_tasks()`);
+  assert.equal((await tasksOf(both)).length, 1);
+});
+
+test('check-ins: back on track gives a fresh start, slipping again within 120 days is Relapsed, Lost stops new ones', async () => {
+  const s = await member('fu_relapse', { login: '2026-11-01', lastPost: '2026-11-01' });
+  const lost = await member('fu_lost', { login: '2026-11-01', lastPost: '2026-11-01' });
+  await db.exec(`select sync_tasks()`);
+  await db.query(`update tasks set status = 'back_on_track', closed_at = now() where student_id = $1`, [s]);
+  await db.query(`update tasks set status = 'lost', reason = 'No reaction', closed_at = now() where student_id = $1`, [lost]);
+  await db.exec(`select sync_tasks()`);
+  assert.equal((await tasksOf(s)).length, 1, 'confirmed today: no new check-in although still inactive');
+  assert.equal((await tasksOf(lost)).length, 1);
+  try {
+    await clock(ist('2026-12-10 12:00'));   // 15 days after the confirmation, still nothing new
+    await db.exec(`select sync_tasks()`);
+    const t = await tasksOf(s);
+    assert.equal(t.length, 2);
+    assert.deepEqual([t[1].status, t[1].label, t[1].due], ['open', 'relapsed', '2026-12-09']);
+    assert.equal((await tasksOf(lost)).length, 1, 'Lost: no new check-in until reopened');
+  } finally {
+    await clock(NOW);
+  }
+});
+
+test('check-ins: scheduled ones come back as Follow-up; an untouched one closes itself when the student is fine again', async () => {
+  const sched = await member('fu_sched', { login: '2026-11-01', lastPost: '2026-11-01' });
+  const self = await member('fu_self', { login: '2026-11-01', lastPost: '2026-11-01' });
+  const touched = await member('fu_touched', { login: '2026-11-01', lastPost: '2026-11-01' });
+  await db.exec(`select sync_tasks()`);
+  await db.query(`update tasks set status = 'scheduled', due_on = '2026-11-25' where student_id = $1`, [sched]);
+  await db.query(`insert into task_events (task_id, student_id, status, note, author)
+    select id, student_id, 'open', 'Called', 'lisa@example.com' from tasks where student_id = $1`, [touched]);
+  for (const id of [self, touched]) {
+    await db.query(`update students set heartbeat_last_login = $2 where id = $1`, [id, ist('2026-11-25 09:00')]);
+    await post(id, `today_${id.slice(0, 6)}`, '2026-11-25 09:00');
+  }
+  await db.exec(`select sync_tasks()`);
+  assert.deepEqual((await tasksOf(sched)).map((t) => [t.status, t.label]), [['open', 'follow_up']]);
+  assert.deepEqual((await tasksOf(self)).map((t) => [t.status, t.reason]), [['back_on_track', 'Came back on their own']]);
+  assert.equal((await tasksOf(touched))[0].status, 'open', 'someone worked on it: the team decides');
+});
+
+test('renewals: Initiate 30 days before the contract ends; a later contract end closes it as renewed', async () => {
+  const soon = await member('fu_renew', { login: '2026-11-24', lastPost: '2026-11-24', contractEnd: '2026-12-10' });
+  const later = await member('fu_later', { login: '2026-11-24', lastPost: '2026-11-24', contractEnd: '2027-02-01' });
+  await db.exec(`select sync_tasks()`);
+  assert.deepEqual(await tasksOf(soon, 'renewal'), [{ status: 'not_started', label: null, due: '2026-11-10', reason: null, open: true }]);
+  assert.deepEqual(await tasksOf(later, 'renewal'), []);
+  await db.query(`update students set contract_end = '2027-06-10' where id = $1`, [soon]);
+  await db.exec(`select sync_tasks()`);
+  const t = await tasksOf(soon, 'renewal');
+  assert.deepEqual([t.length, t[0].status, t[0].reason], [1, 'renewed', 'Contract end moved to 10.06.2027']);
+});
+
+test('tasks of a student who leaves are closed', async () => {
+  const s = await member('fu_leaver', { login: '2026-11-01', lastPost: '2026-11-01', contractEnd: '2026-12-01' });
+  await db.exec(`select sync_tasks()`);
+  await db.query(`update students set status = 'left', leave_date = '2026-11-25' where id = $1`, [s]);
+  await db.exec(`select sync_tasks()`);
+  assert.deepEqual((await tasksOf(s)).map((t) => [t.status, t.open]), [['lost', false]]);
+  assert.deepEqual((await tasksOf(s, 'renewal')).map((t) => [t.status, t.open]), [['not_renewing', false]]);
 });

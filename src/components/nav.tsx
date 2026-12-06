@@ -6,7 +6,8 @@ import { usePathname } from 'next/navigation';
 const MAIN = [
   { href: '/', label: 'Overview', match: (p: string) => p === '/' },
   { href: '/students', label: 'Students', match: (p: string) => p.startsWith('/students') },
-  { href: '/attention', label: 'Needs attention', match: (p: string) => p.startsWith('/attention'), badge: true },
+  { href: '/attention', label: 'Needs attention', match: (p: string) => p.startsWith('/attention'), badge: 'attention' },
+  { href: '/renewals', label: 'Renewals', match: (p: string) => p.startsWith('/renewals'), badge: 'renewals' },
   { href: '/leaderboard', label: 'Leaderboard', match: (p: string) => p.startsWith('/leaderboard') },
   { href: '/viral', label: 'Viral Reels', match: (p: string) => p.startsWith('/viral') },
 ];
@@ -19,7 +20,7 @@ const TOOLS = [
 ];
 
 /** Sidebar on desktop, a scrolling row on phones. */
-export function NavLinks({ attention }: { attention: number }) {
+export function NavLinks({ attention, renewals }: { attention: number; renewals: number }) {
   const path = usePathname();
   const item = (i: (typeof MAIN)[number] | (typeof TOOLS)[number]) => {
     const active = i.match(path);
@@ -32,9 +33,9 @@ export function NavLinks({ attention }: { attention: number }) {
           active ? 'bg-brand text-white shadow' : 'text-white/85 hover:bg-white/10 hover:text-white'}`}
       >
         {i.label}
-        {'badge' in i && attention > 0 && (
+        {'badge' in i && (i.badge === 'renewals' ? renewals : attention) > 0 && (
           <span className={`tnum text-xs rounded-full px-1.5 min-w-5 text-center ${active ? 'bg-white text-brand' : 'bg-[#e8584f] text-white'}`}>
-            {attention}
+            {i.badge === 'renewals' ? renewals : attention}
           </span>
         )}
       </Link>

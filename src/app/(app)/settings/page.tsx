@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
 import { saveSettings } from '@/app/actions';
 import { ActionForm } from '@/components/forms';
@@ -50,6 +51,7 @@ export default async function Settings() {
         Team members are invited from the Supabase dashboard (Authentication → Users → Invite). They get an
         email to set their own password; anyone can reset theirs from “Forgot password?” on the sign-in page.
       </p>
+      <p className="mt-3"><Link href="/settings/rules" className="text-sm font-bold text-brand">Needs attention rules →</Link></p>
     </>
   );
 }

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
 import { availableMonths, joinedLeft, loginDays, monthRows, pickMonth, studentRows } from '@/lib/stats';
 import { average, buckets, monthLabel, pctChange, rank } from '@/lib/period';
-import { needs } from '@/lib/needs';
+import { dueCounts } from '@/lib/followups-data';
 import { ColumnChart } from '@/components/charts';
 import { MonthPicker } from '@/components/month-picker';
 import { compact, Delta, Kpi, monthOption, PageTitle, RankDot, Section, signed } from '@/components/ui';
@@ -45,12 +45,10 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const avgLogins = average(linked(rows).map((r) => logins.get(r.student_id) ?? 0));
   const prevAvgLogins = average(linked(prevRows).map((r) => prevLogins.get(r.student_id) ?? 0));
 
-  const active = students.filter((s) => s.status === 'active');
-  const summary = [
-    { label: 'Not seen on Heartbeat for 14+ days', n: active.filter((s) => needs(s).includes('last_seen')).length, href: '/attention?f=last_seen&d=14' },
-    { label: 'No post for 14+ days', n: active.filter((s) => needs(s).includes('no_post')).length, href: '/attention?f=no_post&d=14' },
-    { label: 'Contract up for renewal within 30 days', n: active.filter((s) => needs(s).includes('contract')).length, href: '/attention?f=contract&d=30' },
-    { label: 'Profile couldn’t be read', n: active.filter((s) => needs(s).includes('data')).length, href: '/attention?f=data' },
+  const due = await dueCounts(db, today);
+  const todo = [
+    { title: 'Needs attention', href: '/attention', n: due.checkins },
+    { title: 'Renewals', href: '/renewals', n: due.renewals },
   ];
 
   const growthTop = rank(rows.filter((r) => r.follower_growth !== null && byId.get(r.student_id)?.status === 'active'),
@@ -101,17 +99,22 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       </div>
 
       <div className="grid lg:grid-cols-3 gap-3 mb-4">
-        <Section title="Needs attention" action={<Link href="/attention" className="text-sm font-bold text-brand">View all →</Link>}>
-          <ul className="space-y-2">
-            {summary.map((s) => (
-              <li key={s.label}>
-                <Link href={s.href} className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-paper">
-                  <span className={`text-2xl font-extrabold tnum w-8 ${s.n ? 'text-bad' : 'text-ink-soft'}`}>{s.n}</span>
-                  <span className="text-sm">{s.label}</span>
-                </Link>
-              </li>
+        <Section title="To do">
+          <div className="space-y-4">
+            {todo.map((g) => (
+              <div key={g.title}>
+                <p className="flex items-baseline justify-between text-xs font-extrabold uppercase tracking-wide text-ink-soft mb-1">
+                  {g.title}<Link href={g.href} className="normal-case tracking-normal text-sm font-bold text-brand">Open →</Link>
+                </p>
+                {([['Overdue', g.n.overdue], ['Due today', g.n.today]] as const).map(([label, n]) => (
+                  <Link key={label} href={g.href} className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-paper text-sm">
+                    {label}
+                    <span className={`tnum font-extrabold rounded-full px-2 ${n && label === 'Overdue' ? 'bg-bad-soft text-bad' : 'text-ink-soft'}`}>{n}</span>
+                  </Link>
+                ))}
+              </div>
             ))}
-          </ul>
+          </div>
         </Section>
 
         <Section title="Follower growth" action={<Link href="/leaderboard?by=growth" className="text-sm font-bold text-brand">View all →</Link>}>

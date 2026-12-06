@@ -18,6 +18,12 @@ intake month's batch); statuses Active / Former (`left`) / Refund (`refunded`) /
 messages are per step in `reward_messages` (default text in `settings.reward_message`), and
 `rewards.held_reason` records why a reward wasn't sent automatically (shown on the Rewards page).
 
+**Follow-ups, 6 Dec 2026** (Julian's Loom + demo, screens in docs/demo-2026-12): Needs attention and
+Renewals are task workflows. `tasks` (check-ins and renewals) and `task_events` (every step = History);
+`sync_tasks()` opens and moves tasks by the rules in `settings` (Settings → Needs attention rules) and runs
+hourly (pg_cron `cta-sync-tasks`) and when either page opens; `student_health()` gives Red/Yellow/Green.
+Contacts logged in the panels go into `student_notes` with a channel.
+
 ## Agreed scope (₹45K build — do NOT expand without a change request)
 
 - Scrape each active student's **public** Instagram profile **daily at 06:00 IST**
