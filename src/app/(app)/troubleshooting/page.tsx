@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { istToday } from '@/lib/period';
 import { teamClient } from '@/lib/supabase';
 import { callFunction } from '@/lib/functions';
-import { cronToIst, OUTCOME_LABEL, relative } from '@/lib/format';
+import { cronToIst, days, OUTCOME_LABEL, relative } from '@/lib/format';
 import { rerun, rerunStudent, resolveRename } from '@/app/actions';
 import { ActionForm, RerunButton } from '@/components/forms';
 import { PageTitle } from '@/components/ui';
@@ -42,6 +42,13 @@ export default async function Troubleshooting() {
   ]);
   const { data: unlinked } = await db.from('students').select('id, name, ig_handle, email')
     .eq('status', 'active').is('heartbeat_user_id', null).order('ig_handle');
+  // A saved key isn't proof the sync works: with 100+ students someone logs in every day, so the
+  // newest login we've stored tells whether the sync is actually getting through.
+  const { data: newest } = await db.from('students').select('heartbeat_last_login').eq('status', 'active')
+    .not('heartbeat_last_login', 'is', null).order('heartbeat_last_login', { ascending: false }).limit(1).maybeSingle();
+  const loginAge = newest?.heartbeat_last_login ? Date.now() - Date.parse(newest.heartbeat_last_login) : null;
+  // A Sheet sync that was skipped because no Sheet is set up isn't a failure
+  const sheetFailed = (st: string | null) => !!st && st !== 'ok' && !st.startsWith('skipped');
   const { data: renames } = await db.from('rename_requests')
     .select('id, old_handle, new_handle, status, detail, created_at, student_id')
     .in('status', ['needs_review', 'checking']).order('created_at', { ascending: false });
@@ -89,9 +96,11 @@ export default async function Troubleshooting() {
     },
     {
       // The sync runs every 3 hours once the key is set; "linked" is what it has matched so far
-      label: 'Heartbeat', ok: health.secrets ? !!health.secrets.heartbeat : null,
+      label: 'Heartbeat', ok: health.secrets ? !!health.secrets.heartbeat && loginAge !== null && loginAge < 18 * 3600_000 : null,
       detail: !health.secrets ? 'couldn’t check' : !health.secrets.heartbeat ? 'API key missing'
-        : `syncing every 3 hours · ${unlinked?.length ? `${unlinked.length} not linked` : 'everyone linked'}`,
+        : loginAge === null || loginAge >= 18 * 3600_000
+          ? `no new logins coming in (newest ${newest?.heartbeat_last_login ? relative(newest.heartbeat_last_login) : 'never'}): the sync is failing, most likely an invalid API key`
+          : `syncing every 3 hours · newest login ${relative(newest!.heartbeat_last_login!)} · ${unlinked?.length ? `${unlinked.length} not linked` : 'everyone linked'}`,
     },
     {
       label: 'Failure alerts', ok: health.secrets?.alerts && cfg?.alert_emails?.length ? true : null,
@@ -115,7 +124,7 @@ export default async function Troubleshooting() {
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <Link href={`/students/${f.id}`} className="font-extrabold hover:underline">@{f.ig_handle}</Link>
                 <span className="text-xs font-bold rounded-full px-2 py-0.5 bg-bad-soft text-bad">
-                  {OUTCOME_LABEL[f.reason]} · {f.days_without_data === null ? 'no data yet' : `no data for ${f.days_without_data} days`}
+                  {OUTCOME_LABEL[f.reason]} · {f.days_without_data === null ? 'no data yet' : `no data for ${days(f.days_without_data)}`}
                 </span>
               </div>
               <p className="text-sm mt-2">{PROFILE_FIX[f.reason]}</p>
@@ -191,7 +200,7 @@ export default async function Troubleshooting() {
       <ul className="space-y-3">
         {(runs ?? []).map((r) => {
           const problems = (r.scrape_results ?? []).filter((x) => x.outcome !== 'ok');
-          const fix = fixFor(r.error) ?? fixFor(r.sheet_status === 'ok' ? null : r.sheet_status);
+          const fix = fixFor(r.error) ?? fixFor(sheetFailed(r.sheet_status) ? r.sheet_status : null);
           const single = r.student_ids?.length === 1
             ? (r.scrape_results?.[0]?.students as unknown as { name: string } | null) : null;
           return (
@@ -208,12 +217,12 @@ export default async function Troubleshooting() {
                   </span>
                   <span className="text-sm tnum text-ink-soft">
                     {r.status === 'done' ? `${r.profiles_ok ?? 0}/${r.profiles_total ?? 0} read` : r.status}
-                    {r.sheet_status && r.sheet_status !== 'ok' && ' · Sheet not synced'}
+                    {sheetFailed(r.sheet_status) && ' · Sheet not synced'}
                   </span>
                 </summary>
                 <div className="px-5 pb-4 text-sm border-t border-rule pt-3">
                   {r.error && <p className="text-bad">{r.error}</p>}
-                  {r.sheet_status && r.sheet_status !== 'ok' && <p className="text-bad">Sheet: {r.sheet_status}</p>}
+                  {sheetFailed(r.sheet_status) && <p className="text-bad">Sheet: {r.sheet_status}</p>}
                   {fix && <p className="mt-1"><strong>What to do:</strong> {fix}</p>}
                   {problems.length ? (
                     <ul className="mt-2 space-y-1">

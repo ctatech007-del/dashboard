@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { teamClient } from '@/lib/supabase';
-import { day, OUTCOME_LABEL, relative } from '@/lib/format';
+import { day, days, daysAgo, OUTCOME_LABEL, relative } from '@/lib/format';
 import { addNote, addPost, deleteNote, rerunStudent, setExcluded } from '@/app/actions';
 import { ActionForm } from '@/components/forms';
 import { availableMonths, monthRows, pickMonth, studentRows } from '@/lib/stats';
@@ -55,7 +55,7 @@ export default async function StudentPage({ params, searchParams }: {
         .order('created_at', { ascending: false }).limit(8),
       db.from('handle_history').select('old_handle, new_handle, changed_at').eq('student_id', id)
         .order('changed_at', { ascending: false }),
-      db.from('students').select('heartbeat_url, intake_month, contract_months, contract_end, leave_date').eq('id', id).single(),
+      db.from('students').select('heartbeat_url, heartbeat_user_id, intake_month, contract_months, contract_end, leave_date').eq('id', id).single(),
       db.from('student_notes').select('id, body, author, created_at, contact_date').eq('student_id', id)
         .order('contact_date', { ascending: false }).order('created_at', { ascending: false }),
       db.from('audit_log').select('id, at, actor, action, detail').eq('student_id', id)
@@ -151,7 +151,8 @@ export default async function StudentPage({ params, searchParams }: {
             </a>
             {info?.heartbeat_url
               ? <a className="font-bold text-brand hover:underline" href={info.heartbeat_url} target="_blank" rel="noreferrer">Member page on Heartbeat ↗</a>
-              : <Link href={`/roster?edit=${s.id}`} className="text-ink-soft hover:text-ink">Add Heartbeat e-mail</Link>}
+              : info?.heartbeat_user_id ? <span className="text-ink-soft">Linked to Heartbeat</span>
+                : <Link href={`/roster?edit=${s.id}`} className="text-ink-soft hover:text-ink">Add Heartbeat e-mail</Link>}
           </p>
           <p className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 rounded-full border border-rule bg-surface px-4 py-1.5 text-sm text-ink-soft">
             <span>Member since <strong className="text-ink">{monthYear(info?.intake_month ?? s.start_date)}</strong> · {tenure}</span>
@@ -166,7 +167,7 @@ export default async function StudentPage({ params, searchParams }: {
                   </span>
                   <span>
                     <strong className={contractLeft <= 30 ? 'text-bad' : 'text-ink'}>
-                      {contractLeft < 0 ? `ended ${-contractLeft} days ago` : `${contractLeft} days left`}
+                      {contractLeft < 0 ? `ended ${days(-contractLeft)} ago` : `${days(contractLeft)} left`}
                     </strong> · ends {longDate(info!.contract_end!)}
                   </span>
                 </>
@@ -203,7 +204,7 @@ export default async function StudentPage({ params, searchParams }: {
           <RankLine r={rGrowth} />
         </Kpi>
         <Kpi label="Last seen on Heartbeat" tone={(row?.lastSeenDays ?? 0) >= 14 ? 'bad' : undefined}
-          value={row?.lastSeen ? relative(row.lastSeen) : '–'}>
+          value={row?.lastSeen && row.lastSeenDays !== null ? daysAgo(row.lastSeenDays) : '–'}>
           {!row?.heartbeatLinked && <Link href={`/roster?edit=${s.id}`} className="text-xs text-ink-soft hover:text-ink">not linked: add their email</Link>}
         </Kpi>
         <Kpi label="Posts" value={me?.posts ?? 0}>
@@ -213,7 +214,7 @@ export default async function StudentPage({ params, searchParams }: {
           <span className="text-xs text-ink-soft">{counted.length} posts total</span>
         </Kpi>
         <Kpi label="Days since last post" tone={(lastPostDays ?? 0) >= 14 ? 'bad' : undefined}
-          value={lastPostDays === null ? '–' : <>{lastPostDays} <span className="text-sm font-semibold text-ink-soft">days</span></>}>
+          value={lastPostDays === null ? '–' : <>{lastPostDays} <span className="text-sm font-semibold text-ink-soft">{lastPostDays === 1 ? 'day' : 'days'}</span></>}>
           {!s.last_post_at && <span className="text-xs text-ink-soft">no post since joining</span>}
         </Kpi>
       </div>

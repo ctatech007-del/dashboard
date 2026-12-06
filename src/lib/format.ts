@@ -1,5 +1,11 @@
 const TZ = 'Asia/Kolkata';
 
+/** "1 day" / "3 days" */
+export const days = (n: number) => `${n} ${Math.abs(n) === 1 ? 'day' : 'days'}`;
+
+/** Calendar days (IST) since something: "today", "1 day ago", "3 days ago". */
+export const daysAgo = (n: number) => (n === 0 ? 'today' : `${days(n)} ago`);
+
 export function relative(ts: string | null | undefined): string {
   if (!ts) return 'never';
   const mins = Math.round((Date.now() - new Date(ts).getTime()) / 60000);

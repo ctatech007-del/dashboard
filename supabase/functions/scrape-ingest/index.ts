@@ -246,8 +246,11 @@ async function finalize(runId: string, warning: string | null) {
 
   // Sheet sync is best-effort: a Sheets outage must not fail the scrape.
   const sync = await fetch(fnUrl('sheets-sync'), { method: 'POST' }).catch((e) => e);
+  // "ok" only when the Sheet was really written; a sync with no Sheet set up says so
   const sheet = sync instanceof Response
-    ? (sync.ok ? 'ok' : `${sync.status} ${(await sync.text()).slice(0, 300)}`)
+    ? (sync.ok
+      ? await sync.json().then((b) => b?.skipped ? `skipped: ${b.skipped}` : 'ok').catch(() => 'ok')
+      : `${sync.status} ${(await sync.text()).slice(0, 300)}`)
     : String(sync);
   await db.from('scrape_runs').update({ sheet_status: sheet }).eq('id', runId);
 

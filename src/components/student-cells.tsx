@@ -1,5 +1,5 @@
 // Table cells shared by Students and Needs attention.
-import { relative } from '@/lib/format';
+import { daysAgo, relative } from '@/lib/format';
 import type { StudentRow } from '@/lib/stats';
 import { compact, signed } from '@/components/ui';
 
@@ -28,7 +28,7 @@ export function LastSeen({ s }: { s: StudentRow }) {
   if (!s.heartbeatLinked) return <span className="text-xs text-ink-soft" title="Not matched to a Heartbeat member: add their email in the roster">not linked</span>;
   if (!s.lastSeen) return <span className="text-ink-soft">never</span>;
   const d = s.lastSeenDays ?? 0;
-  return <span className={`font-bold tnum ${d >= 14 ? 'text-bad' : d >= 7 ? 'text-brand' : ''}`}>{relative(s.lastSeen)}</span>;
+  return <span className={`font-bold tnum ${d >= 14 ? 'text-bad' : d >= 7 ? 'text-brand' : ''}`}>{daysAgo(d)}</span>;
 }
 
 /** Last note's age; hovering shows the note itself. */
