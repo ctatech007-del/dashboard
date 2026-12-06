@@ -80,6 +80,23 @@ export function StudentCell({ id, handle, name }: { id: string; handle: string; 
   );
 }
 
+/** Handle on top (opens the student page), follower count underneath linking to Instagram. */
+export function FollowersCell({ id, handle, followers, note }: {
+  id: string; handle: string; followers: number | null; note?: string;
+}) {
+  return (
+    <div className="min-w-0">
+      <Link href={`/students/${id}`} className="font-extrabold hover:underline underline-offset-4">@{handle}</Link>
+      <p className="text-xs text-ink-soft truncate">
+        <a href={`https://instagram.com/${handle}`} target="_blank" rel="noreferrer" className="hover:text-ink">
+          {followers === null ? 'Instagram' : `${compact(followers)} followers`} ↗
+        </a>
+        {note && <> · {note}</>}
+      </p>
+    </div>
+  );
+}
+
 /** "Oct 2026 (to Oct 12)" style label for a month picker option. */
 export function monthOption(m: string, current: boolean, upto: string) {
   return `${monthLabel(m)}${current ? ` (to ${new Date(`${upto}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })})` : ''}`;
