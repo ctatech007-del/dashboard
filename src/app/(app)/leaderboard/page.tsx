@@ -39,7 +39,9 @@ export default async function Leaderboard({ searchParams }: {
       const d = new Date(p.posted_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
       postsBy.set(p.student_id, [...(postsBy.get(p.student_id) ?? []), d]);
     }
-    const values = (board: Board, day: string) => active.flatMap((s) => {
+    // Only students who had joined by the end of the period: before joining they'd all tie at 0 and
+    // every move would look like a drop
+    const values = (board: Board, day: string) => active.filter((s) => s.start_date <= day).flatMap((s) => {
       const v = boardValue(board, '7d', day, snapsBy.get(s.id) ?? [], postsBy.get(s.id) ?? [], s.start_date);
       return v === null ? [] : [{ id: s.id, v }];
     });
