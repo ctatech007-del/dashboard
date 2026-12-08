@@ -27,9 +27,9 @@ export function messageStatus(msg: RewardMsg, defaultText: string): 'Active' | '
   return rewardText(msg, defaultText) ? 'Active' : 'Link missing';
 }
 
-/** Plain-text preview of a message, as a student called Lisa would read it. */
+/** Preview of a message, as a student called Lisa would read it. {claim} is left in for the page to link. */
 export function preview(text: string, step: number, prize: string | null) {
   return text.replaceAll('{{first_name}}', 'Lisa').replaceAll('{first_name}', 'Lisa').replaceAll('{name}', 'Lisa')
     .replaceAll('{post}', String(step)).replaceAll('{step}', String(step))
-    .replaceAll('{prize}', prize?.trim() || 'your prize').replaceAll('{claim}', 'Click here to claim it');
+    .replaceAll('{prize}', prize?.trim() || 'your prize');
 }

@@ -45,6 +45,15 @@ test('reward message: first name, step, rich text, no HTML injection', () => {
     '<p>Hi Riya! 15 posts &lt;3</p><p><br></p><p>Claim it here.</p>');
 });
 
+test('reward message greets both people when the name has "and" or "&"', () => {
+  const hi = (name: string) => rewardMessage('Hi {first_name},', name, 10);
+  assert.equal(hi('Smriti and Saksham'), '<p>Hi Smriti and Saksham,</p>');
+  assert.equal(hi('Laveena & Garvit'), '<p>Hi Laveena &amp; Garvit,</p>');
+  assert.equal(hi('Smriti Sharma and Saksham Gupta'), '<p>Hi Smriti and Saksham,</p>');
+  assert.equal(hi('Riya Sharma'), '<p>Hi Riya,</p>');
+  assert.equal(hi('Anand Kumar'), '<p>Hi Anand,</p>');
+});
+
 test('reward message saved from the Settings form (\\r\\n line breaks) keeps its blank lines', () => {
   assert.equal(rewardMessage('Hi {first_name},\r\n\r\nCongrats!\r\nSee you.', 'Riya Sharma', 10),
     '<p>Hi Riya,</p><p><br></p><p>Congrats!<br>See you.</p>');

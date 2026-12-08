@@ -130,7 +130,14 @@ export function RewardMessages({ auto, defaultText, messages }: { auto: boolean;
                   </div>
                   <div>
                     <span className="block text-ink-soft mb-1">Preview</span>
-                    <p className="rounded-lg bg-brand-soft px-4 py-3 whitespace-pre-line">{preview(r.message ?? def, r.step, r.prize) || '–'}</p>
+                    <p className="rounded-lg bg-brand-soft px-4 py-3 whitespace-pre-line">
+                      {(preview(r.message ?? def, r.step, r.prize) || '–').split('{claim}').flatMap((part, i) => i === 0 ? [part] : [
+                        r.link?.trim()
+                          ? <a key={i} href={r.link.trim()} target="_blank" rel="noreferrer" className="font-semibold text-brand underline">Click here to claim it</a>
+                          : <span key={i} className="text-bad" title="Add a prize link">Click here to claim it (no link yet)</span>,
+                        part,
+                      ])}
+                    </p>
                   </div>
                   <button type="button" onClick={() => { setRows((rs) => rs.filter((x) => x.key !== r.key)); setOpen(null); }}
                     className="text-brand font-bold text-sm hover:underline">Remove</button>

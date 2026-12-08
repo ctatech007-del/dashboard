@@ -57,12 +57,13 @@ export const istDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA',
 
 /**
  * The reward message for one student and milestone, as Heartbeat HTML. In the text: {first_name} (or
- * {name}, {{first_name}}) is their first name, {post} (or {step}) the number of posts, {prize} the prize
+ * {name}, {{first_name}}) is their first name (both, for "X and Y"), {post} (or {step}) the number of posts, {prize} the prize
  * name, and {claim} becomes a "Click here to claim it" link to that milestone's prize. A blank line
  * starts a new paragraph.
  */
 export function rewardMessage(template: string, name: string, step: number, link?: string | null, prize?: string | null) {
-  const first = name.trim().split(/\s+/)[0] || name;
+  // First name; for two people ("Smriti and Saksham", "Laveena & Garvit") the first name of each
+  const first = name.trim().split(/\s+(and|&)\s+/i).map((p, i) => (i % 2 ? p : p.split(/\s+/)[0])).join(' ') || name;
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   // The Settings form saves line breaks as \r\n, which would hide the blank lines between paragraphs
   const text = esc(template.replace(/\r\n?/g, '\n').replaceAll('{{first_name}}', first).replaceAll('{first_name}', first)
