@@ -51,6 +51,18 @@ Deno.serve(async (req) => {
     };
     if (dry) return json({ dry: true, ...report });
 
+    // A member can be linked to one student only. When someone is re-added (e.g. under a new handle),
+    // their old removed/former record still holds the link: the active record takes it over.
+    const newLinks = students.flatMap((s) => {
+      const m = matches.get(s.id)?.member;
+      return m && m.id !== s.heartbeat_user_id ? [m.id] : [];
+    });
+    if (newLinks.length) {
+      const { error: e } = await db.from('students').update({ heartbeat_user_id: null })
+        .in('heartbeat_user_id', newLinks).not('status', 'in', '(active,paused)');
+      if (e) throw e;
+    }
+
     // Save matches, last seen and the day of each latest login
     const logins: { student_id: string; day: string }[] = [];
     for (const s of students) {
