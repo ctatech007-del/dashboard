@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
     }
 
     // Reward messages: only when switched on, never twice, only for active students, and only for rewards
-    // reached since then (plus 3 days before, for the day they were switched on). Each milestone uses its
+    // reached since then: anything reached while it was off is sent by hand. Each milestone uses its
     // own message from Settings. One that can't go out yet keeps the reason, for the Rewards page; a failed
     // send is retried on the next run. A reward held for a missing message goes out once it is set up.
     const { data: cfg } = await db.from('settings').select('reward_messages, reward_message, reward_messages_since').single();
@@ -93,7 +93,7 @@ Deno.serve(async (req) => {
       const { data: due } = await db.from('rewards')
         .select('student_id, step, held_reason, students!inner(name, heartbeat_user_id, status)')
         .is('sent_at', null).eq('students.status', 'active')
-        .gte('reached_at', new Date(Date.parse(cfg.reward_messages_since ?? new Date().toISOString()) - 3 * 864e5).toISOString());
+        .gte('reached_at', cfg.reward_messages_since ?? new Date().toISOString());
       const keep = (r: { student_id: string; step: number }, patch: Record<string, unknown>) =>
         db.from('rewards').update(patch).eq('student_id', r.student_id).eq('step', r.step).is('sent_at', null);
       for (const r of due ?? []) {

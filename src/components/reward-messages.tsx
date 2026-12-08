@@ -66,6 +66,7 @@ export function RewardMessages({ auto, defaultText, messages }: { auto: boolean;
         The rewards shown in the Student Hub are fixed and currently sit at post {REWARD_STEPS.slice(0, -1).join(', ')} and {REWARD_STEPS.at(-1)}.
       </p>
       <Switch name="reward_messages" checked={on} onChange={setOn} label="Send messages automatically" />
+      <p className="-mt-2 text-xs text-ink-soft">Only for rewards reached after it’s switched on. Rewards reached while it’s off are sent by hand from the Rewards page.</p>
 
       <details className="rounded-lg border border-rule">
         <summary className="cursor-pointer px-4 py-3 font-semibold">Default message</summary>

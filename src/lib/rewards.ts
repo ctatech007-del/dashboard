@@ -5,7 +5,7 @@ export interface RewardMsg { step: number; enabled: boolean; prize: string | nul
 export type Reason = 'auto_off' | 'no_message' | 'no_heartbeat' | 'failed' | 'pending';
 
 export const REASON: Record<Reason, { label: string; tone: 'bad' | 'soft' }> = {
-  auto_off: { label: 'Automatic sending switched off', tone: 'bad' },
+  auto_off: { label: 'Reached while automatic sending was off', tone: 'bad' },
   no_message: { label: 'No message set up', tone: 'bad' },
   no_heartbeat: { label: 'Not found on Heartbeat', tone: 'bad' },
   failed: { label: 'Failed to send', tone: 'bad' },

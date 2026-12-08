@@ -32,8 +32,8 @@ export default async function Rewards({ searchParams }: { searchParams: Promise<
   ]);
   const rows = (data ?? []) as unknown as Row[];
   const msgs = new Map(((msgRows ?? []) as RewardMsg[]).map((m) => [m.step, m]));
-  // Rewards reached while sending was off are never sent automatically (only those since it was switched on, plus 3 days).
-  const since = cfg?.reward_messages_since ? Date.parse(cfg.reward_messages_since) - 3 * 864e5 : Infinity;
+  // Rewards reached while sending was off are never sent automatically: only those reached since it was switched on.
+  const since = cfg?.reward_messages_since ? Date.parse(cfg.reward_messages_since) : Infinity;
 
   // Why a reward is still waiting, right now
   const reasonNow = (r: Row): Reason => {
