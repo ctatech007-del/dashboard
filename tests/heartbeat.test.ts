@@ -45,6 +45,11 @@ test('reward message: first name, step, rich text, no HTML injection', () => {
     '<p>Hi Riya! 15 posts &lt;3</p><p><br></p><p>Claim it here.</p>');
 });
 
+test('reward message saved from the Settings form (\\r\\n line breaks) keeps its blank lines', () => {
+  assert.equal(rewardMessage('Hi {first_name},\r\n\r\nCongrats!\r\nSee you.', 'Riya Sharma', 10),
+    '<p>Hi Riya,</p><p><br></p><p>Congrats!<br>See you.</p>');
+});
+
 test('reward message as the client wrote it: {first_name}, post number and the prize link', () => {
   const t = 'Hi {first_name},\n\nCongrats on reaching post #{step}!\n\nHere\'s your prize 🎁 👉 {claim}';
   assert.equal(rewardMessage(t, 'Riya Sharma', 30, 'https://travelamore.notion.site/p/Music?x=1&y=2'),

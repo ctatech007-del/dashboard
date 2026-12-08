@@ -64,7 +64,8 @@ export const istDay = (iso: string) => new Date(iso).toLocaleDateString('en-CA',
 export function rewardMessage(template: string, name: string, step: number, link?: string | null, prize?: string | null) {
   const first = name.trim().split(/\s+/)[0] || name;
   const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const text = esc(template.replaceAll('{{first_name}}', first).replaceAll('{first_name}', first)
+  // The Settings form saves line breaks as \r\n, which would hide the blank lines between paragraphs
+  const text = esc(template.replace(/\r\n?/g, '\n').replaceAll('{{first_name}}', first).replaceAll('{first_name}', first)
     .replaceAll('{name}', first).replaceAll('{step}', String(step)).replaceAll('{post}', String(step))
     .replaceAll('{prize}', prize?.trim() || 'your prize'));
   const claim = link ? `<a href="${esc(link)}">Click here to claim it</a>` : 'Click here to claim it';
