@@ -23,7 +23,7 @@ Internal dashboard that tracks Creator Takeoff Academy students' Instagram posti
      and a sender on a domain verified in Resend, e.g. `CTA Tracker <alerts@creatortakeoff.com>`.
      Then add the recipients in the app under **Settings → Alert emails**.
 5. Deploy functions:
-   `supabase functions deploy scrape-start scrape-ingest sheets-sync health rename-verify --no-verify-jwt`
+   `supabase functions deploy scrape-start scrape-ingest sheets-sync health rename-verify heartbeat-sync --no-verify-jwt`
    (they authenticate with `FUNCTION_SECRET` instead of a Supabase JWT).
 6. Schedule: save the `FUNCTION_SECRET` in Vault as `function_secret`, then run:
 
