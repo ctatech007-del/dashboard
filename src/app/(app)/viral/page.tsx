@@ -5,7 +5,7 @@ import { MonthPicker } from '@/components/month-picker';
 import { TopList } from '@/components/top-list';
 import { compact, Empty, FollowersCell, monthOption, PageTitle, RankDot, Section } from '@/components/ui';
 
-type Reel = { id: number; student_id: string; url: string; posted_at: string; final_views: number | null };
+type Reel = { id: number; student_id: string; url: string; posted_at: string; views: number | null; final_views: number | null };
 
 const posted = (t: string, year: boolean) => new Date(t).toLocaleDateString('en-US', {
   timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', ...(year ? { year: '2-digit' } : {}),
@@ -17,11 +17,12 @@ export default async function ViralReels({ searchParams }: { searchParams: Promi
   const { today, months } = await availableMonths(db);
   const win = pickMonth(sp.month, months, today);
 
-  // Only final (day-7) counts rank here. Students who left keep their Reels on these lists.
+  // Reels rank from their first day by the latest count; on day 7 the count is final and stops changing
+  // (`views` then equals `final_views`). Students who left keep their Reels on these lists.
   const top = () => db.from('academy_posts')
-    .select('id, student_id, url, posted_at, final_views')
-    .in('post_type', ['reel', 'video']).not('final_views', 'is', null)
-    .order('final_views', { ascending: false }).order('id').limit(100);
+    .select('id, student_id, url, posted_at, views, final_views')
+    .in('post_type', ['reel', 'video']).not('views', 'is', null)
+    .order('views', { ascending: false }).order('id').limit(100);
   const [{ data: month }, { data: allTime }] = await Promise.all([
     top().gte('posted_at', `${win.m}T00:00:00+05:30`).lte('posted_at', `${win.upto}T23:59:59+05:30`),
     top(),
@@ -54,7 +55,8 @@ export default async function ViralReels({ searchParams }: { searchParams: Promi
             </td>
             <td className="text-right">
               <a href={r.url} target="_blank" rel="noreferrer" className="font-extrabold tnum hover:underline whitespace-nowrap">
-                {compact(r.final_views)} <span className="text-brand">↗</span>
+                {compact(r.final_views ?? r.views)} <span className="text-brand">↗</span>
+                {r.final_views === null && <span className="block text-xs font-semibold text-ink-soft">so far</span>}
               </a>
             </td>
             <td className="text-right text-ink-soft whitespace-nowrap">{posted(r.posted_at, year)}</td>
@@ -66,18 +68,18 @@ export default async function ViralReels({ searchParams }: { searchParams: Promi
 
   return (
     <>
-      <PageTitle title="Viral Reels" sub="Views are final after 7 days · Reels and videos only">
+      <PageTitle title="Viral Reels" sub="Views update daily and are final after 7 days · Reels and videos only">
         <MonthPicker value={win.m.slice(0, 7)}
           options={months.map((m) => ({ value: m.slice(0, 7), label: monthOption(m, m === months[0], today) }))} />
       </PageTitle>
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title={monthLabel(win.m)}>
           {month?.length ? list(month, false)
-            : <Empty title="No final view counts this month yet">A Reel gets its final count 7 days after it’s posted.</Empty>}
+            : <Empty title="No Reel views this month yet">They appear after the daily scrape has seen a Reel.</Empty>}
         </Section>
         <Section title="All time">
           {allTime?.length ? list(allTime, true)
-            : <Empty title="No final view counts yet">A Reel gets its final count 7 days after it’s posted.</Empty>}
+            : <Empty title="No Reel views yet">They appear after the daily scrape has seen a Reel.</Empty>}
         </Section>
       </div>
     </>

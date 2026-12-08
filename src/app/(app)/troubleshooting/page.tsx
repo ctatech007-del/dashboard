@@ -99,7 +99,7 @@ export default async function Troubleshooting() {
       label: 'Heartbeat', ok: health.secrets ? !!health.secrets.heartbeat && loginAge !== null && loginAge < 18 * 3600_000 : null,
       detail: !health.secrets ? 'couldn’t check' : !health.secrets.heartbeat ? 'API key missing'
         : loginAge === null || loginAge >= 18 * 3600_000
-          ? `no new logins coming in (newest ${newest?.heartbeat_last_login ? relative(newest.heartbeat_last_login) : 'never'}): the sync is failing, most likely an invalid API key`
+          ? `no new logins coming in (newest ${newest?.heartbeat_last_login ? relative(newest.heartbeat_last_login) : 'never'}): the sync isn’t finishing (a rejected API key, or the sync timing out)`
           : `syncing every 3 hours · newest login ${relative(newest!.heartbeat_last_login!)} · ${unlinked?.length ? `${unlinked.length} not linked` : 'everyone linked'}`,
     },
     {
