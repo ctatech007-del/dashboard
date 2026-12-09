@@ -222,6 +222,9 @@ export async function updateRoster(changes: { id: string; field: RosterField; va
       if (['left', 'refunded'].includes(String(patch.status)) && !before.leave_date) patch.leave_date = todayIst();
       if (patch.status === 'active') patch.leave_date = null;
     }
+    // A new handle may be a different Instagram account: forget the old account's ID so the next
+    // scrape takes the new one, instead of refusing it as "belongs to a different account".
+    if (patch.ig_handle && patch.ig_handle !== before.ig_handle) patch.ig_user_id = null;
     const { error } = await db.from('students').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id);
     if (error) return { error: error.code === '23505' ? `@${patch.ig_handle} is already on the roster.` : error.message };
     if (patch.ig_handle && patch.ig_handle !== before.ig_handle) {
@@ -349,7 +352,8 @@ export async function resolveRename(form: FormData) {
   if (approve) {
     const old = (r.students as unknown as { ig_handle: string }).ig_handle;
     const { error } = await db.from('students')
-      .update({ ig_handle: r.new_handle, updated_at: new Date().toISOString() }).eq('id', r.student_id);
+      // The team approved it, even if it's a different Instagram account: the next scrape takes the new ID.
+      .update({ ig_handle: r.new_handle, ig_user_id: null, updated_at: new Date().toISOString() }).eq('id', r.student_id);
     if (error) return;
     await db.from('handle_history').insert({
       student_id: r.student_id, old_handle: old, new_handle: r.new_handle, detected_by: 'team',
