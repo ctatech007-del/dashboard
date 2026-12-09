@@ -389,6 +389,28 @@ test('a new member gets Takeoff on joining, first, and follower stamps they alre
   assert.equal(hub.member_since, '2026-10-30');
 });
 
+test('a corrected join date moves Takeoff and takes off stamps from before joining', async () => {
+  // Added on 28 Nov with 6K followers and a first post on 29 Nov; the join date is then corrected to 1 Dec
+  const s = await student('Late Joiner', 'late_joiner', 'Hub', '2026-11-28');
+  await followers(s, '2026-11-28', 6000);
+  await post(s, 'lj1', '2026-11-29 10:00');
+  await db.exec(`select award_stamps()`);
+  assert.deepEqual((await stampsOf(s)).map((x) => x.stamp).sort(), ['boarding_pass', 'explorer', 'takeoff', 'wanderer']);
+
+  await db.query(`update students set start_date = '2026-12-01' where id = $1`, [s]);
+  // No post since joining yet: no Boarding Pass; Takeoff and the follower levels on the new join day
+  const after = Object.fromEntries((await stampsOf(s)).map((x) => [x.stamp, x.m]));
+  assert.deepEqual(after, { takeoff: '2026-12-01', wanderer: '2026-12-01', explorer: '2026-12-01' });
+  assert.equal((await one(`select hub_student('late_joiner') j`)).j.member_since, '2026-12-01');
+
+  // The first post after joining gives the Boarding Pass, dated with that post
+  await post(s, 'lj2', '2026-12-02 09:00');
+  await db.exec(`select award_stamps()`);
+  const bp = await one(`select (earned_at at time zone 'Asia/Kolkata')::date::text d from stamps
+    where student_id = $1 and stamp = 'boarding_pass'`, [s]);
+  assert.equal(bp.d, '2026-12-02');
+});
+
 test('frequent flyer needs 10+ posts in three consecutive months', async () => {
   const s = await student('FF', 'freq_flyer', 'Hub', '2026-08-01');
   for (const [m, n] of [['08', 10], ['09', 12], ['10', 9], ['11', 10]]) {
