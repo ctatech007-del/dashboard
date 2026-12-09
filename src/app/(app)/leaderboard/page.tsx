@@ -19,7 +19,8 @@ export default async function Leaderboard({ searchParams }: {
   const students = await studentRows(db);
   const byId = new Map(students.map((s) => [s.id, s]));
 
-  // Each board: this period's values and the previous period's, for the Move column.
+  // Each board: this period's values and yesterday's (the same window one day earlier), for the Move
+  // column: ▲/▼ = places moved since yesterday, as on the Hub.
   let growth: { now: Value[]; before: Value[] };
   let posts: { now: Value[]; before: Value[] };
   if (week) {
@@ -45,12 +46,18 @@ export default async function Leaderboard({ searchParams }: {
       const v = boardValue(board, '7d', day, snapsBy.get(s.id) ?? [], postsBy.get(s.id) ?? [], s.start_date);
       return v === null ? [] : [{ id: s.id, v }];
     });
-    const before = addDays(today, -7);
+    const before = addDays(today, -1);
     growth = { now: values('growth', today), before: values('growth', before) };
     posts = { now: values('posts', today), before: values('posts', before) };
   } else {
     // The running month ranks students who are still here; a finished month everyone who was in it.
-    const [now, before] = await Promise.all([monthRows(db, win.m, win.upto), monthRows(db, win.prev, win.prevUpto)]);
+    // Running month: compared with yesterday (nothing to compare on the 1st). A finished month: with
+    // the month before.
+    const yesterday = addDays(today, -1);
+    const [now, before] = await Promise.all([
+      monthRows(db, win.m, win.upto),
+      !win.current ? monthRows(db, win.prev, win.prevUpto) : yesterday >= win.m ? monthRows(db, win.m, yesterday) : [],
+    ]);
     const keep = now.filter((r) => byId.has(r.student_id) && (!win.current || byId.get(r.student_id)!.status === 'active'));
     const ids = new Set(keep.map((r) => r.student_id));
     const prev = before.filter((r) => ids.has(r.student_id));
@@ -74,7 +81,7 @@ export default async function Leaderboard({ searchParams }: {
           <MonthPicker value={win.m.slice(0, 7)}
             options={months.map((m) => ({ value: m.slice(0, 7), label: monthOption(m, m === months[0], today) }))} />
         )}
-        <span className="text-xs text-ink-soft">Arrows: vs. previous {week ? '7 days' : 'month'}</span>
+        <span className="text-xs text-ink-soft">Arrows: {week || win.current ? 'places moved since yesterday' : 'vs. previous month'}</span>
       </div>
       <div className="grid gap-5 lg:grid-cols-2">
         <RankedBoard title="Follower growth" label="Growth" {...growth} byId={byId}
@@ -116,7 +123,7 @@ function RankedBoard({ title, label, now, before, byId, show }: {
   );
 }
 
-/** Rank change vs the previous period; NEW when they weren't ranked then. */
+/** Rank change since yesterday (or vs the previous month for a finished month); NEW when they weren't ranked then. */
 function Move({ m, compared }: { m: number | null; compared: boolean }) {
   if (m === null) return compared ? <span className="text-xs font-bold text-brand">NEW</span> : <span className="text-ink-soft">–</span>;
   const tone = m > 0 ? 'bg-good-soft text-good' : m < 0 ? 'bg-bad-soft text-bad' : 'bg-paper text-ink-soft';
