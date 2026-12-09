@@ -37,9 +37,3 @@ export async function hubLookup(handle: string): Promise<string | null> {
   const { data } = await db().rpc('hub_lookup', { h: handle });
   return (data as string | null) ?? null;
 }
-
-/** Close matches for a handle that wasn't found ("did you mean"). */
-export async function hubSuggest(handle: string): Promise<string[]> {
-  const { data } = await db().rpc('hub_suggest', { h: handle });
-  return (data as string[] | null) ?? [];
-}

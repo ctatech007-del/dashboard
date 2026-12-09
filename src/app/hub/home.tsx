@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { hubBoards, hubSuggest } from '@/lib/hub';
+import { hubBoards } from '@/lib/hub';
 import { istToday, monthLabel, monthStart, resetCountdown } from '@/lib/period';
 import { compact } from '@/components/ui';
 import { Coin, GridIcon, HubTitle, InstaHandle as Who, PassportIcon, Plane, Stamp, Updated } from '@/components/hub';
@@ -38,7 +38,7 @@ const BLOCK = ['coin-1', 'coin-2', 'coin-3'];
 
 /** The Hub home. `notfound` = a handle someone searched for that isn't in the challenge. */
 export async function HubHome({ notfound }: { notfound?: string }) {
-  const [b, suggest] = await Promise.all([hubBoards(), notfound ? hubSuggest(notfound) : Promise.resolve([])]);
+  const b = await hubBoards();
   const month = monthLabel(monthStart(istToday())).split(' ')[0];
   const countdown = resetCountdown();
   const podium = [b.follower_growth[1], b.follower_growth[0], b.follower_growth[2]];
@@ -84,14 +84,6 @@ export async function HubHome({ notfound }: { notfound?: string }) {
         {notfound && (
           <div role="alert" className="relative mt-4 text-sm font-semibold">
             <p>We couldn’t find that handle in the challenge yet. Check the spelling and try again.</p>
-            {suggest.length > 0 && (
-              <p className="mt-2 flex flex-wrap justify-center items-center gap-2">
-                Did you mean
-                {suggest.map((h) => (
-                  <Link key={h} href={`/hub/${h}`} className="arcade rounded-full bg-white/95 text-brand px-3 py-1 font-bold">@{h}</Link>
-                ))}
-              </p>
-            )}
             <p className="mt-2 opacity-90">Changed your handle? <Link href="/hub/rename" className="underline font-bold">Tell us here</Link></p>
           </div>
         )}
