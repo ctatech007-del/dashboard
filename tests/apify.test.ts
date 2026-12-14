@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanHandle, missingHandles, missingOutcome, normalizePost, parseProfile, postType,
+  cleanHandle, missingHandles, missingOutcome, normalizePost, onFeedDate, parseProfile, postType,
 } from '../supabase/functions/_shared/apify.ts';
 
 test('cleanHandle strips urls, @ and case', () => {
@@ -69,4 +69,19 @@ test('a few missing profiles are "not found"; many at once mean the run stopped 
   assert.equal(missingOutcome(2, 22).outcome, 'not_found');
   assert.equal(missingOutcome(6, 22).outcome, 'error');
   assert.equal(missingOutcome(3, 5).outcome, 'error');
+});
+
+test('a Trial Reel shared to the feed later counts from the day it appeared, not the day it was made', () => {
+  const reel = (timestamp: string, isPinned = false) =>
+    normalizePost({ shortCode: 'x', type: 'Video', timestamp, isPinned })!;
+  const lastOk = '2026-12-04T00:32:00Z';          // 4 Dec 06:02 IST: the check that didn't have it
+  const now = new Date('2026-12-05T00:31:00Z');   // 5 Dec 06:01 IST: the check that found it
+  // Made 29 Nov, on the feed between those checks: halfway, 4 Dec 18:01 IST
+  assert.equal(onFeedDate(reel('2026-11-29T08:32:20Z'), lastOk, now).posted_at, '2026-12-04T12:31:30.000Z');
+  // Posted just before the last check (Instagram was slow to show it): keeps its own date
+  assert.equal(onFeedDate(reel('2026-12-04T00:20:00Z'), lastOk, now).posted_at, '2026-12-04T00:20:00.000Z');
+  // A first check, a just-switched account (no lastOk), a pinned post, or one older than 60 days: history
+  assert.equal(onFeedDate(reel('2026-11-29T08:32:20Z'), null, now).posted_at, '2026-11-29T08:32:20.000Z');
+  assert.equal(onFeedDate(reel('2026-11-29T08:32:20Z', true), lastOk, now).posted_at, '2026-11-29T08:32:20.000Z');
+  assert.equal(onFeedDate(reel('2026-09-01T08:00:00Z'), lastOk, now).posted_at, '2026-09-01T08:00:00.000Z');
 });

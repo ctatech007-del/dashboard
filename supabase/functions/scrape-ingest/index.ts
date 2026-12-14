@@ -6,7 +6,7 @@
 import { FUNCTION_SECRET, authorized, datasetItems, db, errorText, fnUrl, json, startActor } from '../_shared/env.ts';
 import { alert } from '../_shared/alert.ts';
 import {
-  cleanHandle, missingHandles, missingOutcome, normalizePost, parseProfile,
+  cleanHandle, missingHandles, missingOutcome, normalizePost, onFeedDate, parseProfile,
   type NormalizedPost, type Outcome, type RawPost, type RawProfile,
 } from '../_shared/apify.ts';
 
@@ -104,6 +104,11 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
     if (parsed.igUserId && !student.ig_user_id) {
       await db.from('students').update({ ig_user_id: parsed.igUserId }).eq('id', student.id);
     }
+    // A post that went on the feed after the last good check (a Trial Reel shared later) counts from then.
+    // Not when the account was just taken over: its older posts are history, not new.
+    const now = new Date();
+    const feedCheck = student.ig_user_id ? lastOk.get(student.id) ?? null : null;
+    parsed.posts = parsed.posts.map((p) => onFeedDate(p, feedCheck, now));
 
     let added = 0;
     if (parsed.outcome === 'ok') {

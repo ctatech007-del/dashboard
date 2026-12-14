@@ -99,6 +99,21 @@ export function normalizePost(p: RawPost, handle?: string): NormalizedPost | nul
   };
 }
 
+/**
+ * Instagram dates a post by when it was made. A Trial Reel shared to the feed later (or an unarchived
+ * post) shows up on the grid after a check that didn't have it, with that older date. Such a post counts
+ * from when it went on the feed: halfway between the last good check and now. Pinned posts (pinning
+ * brings an old post to the top) and posts older than 60 days keep their date. `lastOk` = the student's
+ * last good check, null on a first check or when the account was just switched (everything is history).
+ */
+export function onFeedDate(post: NormalizedPost, lastOk: string | null, now: Date): NormalizedPost {
+  if (!lastOk || post.raw.isPinned) return post;
+  const last = new Date(lastOk).getTime();
+  const made = new Date(post.posted_at).getTime();
+  if (made >= last - 12 * 3600e3 || made < now.getTime() - 60 * 864e5) return post;
+  return { ...post, posted_at: new Date((last + now.getTime()) / 2).toISOString() };
+}
+
 /** Interpret one profile-scraper item. `since` = last successful check for that student. */
 export function parseProfile(item: RawProfile, since: Date | null): ProfileResult {
   const handle = cleanHandle(item.username ?? item.inputUrl ?? '');
