@@ -14,7 +14,7 @@ export default async function Leaderboard({ searchParams }: {
   const { db } = await teamClient();
   const sp = await searchParams;
   const week = sp.period === '7d';
-  const { today, months } = await availableMonths(db);
+  const { today, months } = availableMonths();
   const win = pickMonth(sp.month, months, today);
   const students = await studentRows(db);
   const byId = new Map(students.map((s) => [s.id, s]));
@@ -129,7 +129,7 @@ function Move({ m, compared }: { m: number | null; compared: boolean }) {
   const tone = m > 0 ? 'bg-good-soft text-good' : m < 0 ? 'bg-bad-soft text-bad' : 'bg-paper text-ink-soft';
   return (
     <span className={`inline-block text-xs font-bold rounded-full px-2 py-0.5 tnum whitespace-nowrap ${tone}`}>
-      {m > 0 ? '▲' : m < 0 ? '▼' : '·'} {Math.abs(m)}
+      {m === 0 ? '–' : `${m > 0 ? '▲' : '▼'} ${Math.abs(m)}`}
     </span>
   );
 }

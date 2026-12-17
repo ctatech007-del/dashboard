@@ -28,6 +28,12 @@ export function monthWindow(m: string, today: string) {
   return { m, upto, current, prev, prevUpto };
 }
 
+/** The academy's first month with numbers: nothing before it is ever shown or compared with. */
+export const FIRST_MONTH = '2026-12-01';
+
+/** The last six months up to the current one, oldest first; the charts show them all, with or without numbers. */
+export const lastSixMonths = (today: string) => Array.from({ length: 6 }, (_, i) => addMonths(monthStart(today), i - 5));
+
 /** Months from `first` to the current one, newest first. */
 export function monthList(first: string, today: string): string[] {
   const out: string[] = [];

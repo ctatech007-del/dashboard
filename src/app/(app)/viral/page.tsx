@@ -14,7 +14,7 @@ const posted = (t: string, year: boolean) => new Date(t).toLocaleDateString('en-
 export default async function ViralReels({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const { db } = await teamClient();
   const sp = await searchParams;
-  const { today, months } = await availableMonths(db);
+  const { today, months } = availableMonths();
   const win = pickMonth(sp.month, months, today);
 
   // Reels rank from their first day by the latest count; on day 7 the count is final and stops changing

@@ -1,15 +1,16 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { teamClient } from '@/lib/supabase';
-import { day, days, daysAgo, OUTCOME_LABEL, relative } from '@/lib/format';
+import { day, days, OUTCOME_LABEL, relative } from '@/lib/format';
 import { addNote, addPost, deleteNote, rerunStudent, setExcluded } from '@/app/actions';
 import { ActionForm } from '@/components/forms';
 import { availableMonths, monthRows, pickMonth, studentRows } from '@/lib/stats';
-import { addDays, addMonths, daysBetween, followersOn, monthEnd, monthLabel, monthStart, rank } from '@/lib/period';
-import { needs, NEED_LABEL } from '@/lib/needs';
+import { addDays, addMonths, daysBetween, followersOn, lastSixMonths, monthEnd, monthLabel, monthStart, rank } from '@/lib/period';
+import { getRules } from '@/lib/attention-data';
+import { CHANNELS } from '@/lib/attention';
 import { ColumnChart, LineChart } from '@/components/charts';
 import { MonthPicker } from '@/components/month-picker';
-import { monthYear } from '@/components/student-cells';
+import { isFormer } from '@/components/student-cells';
 import { compact, Kpi, monthOption, signed } from '@/components/ui';
 
 const longDate = (d: string) =>
@@ -42,11 +43,11 @@ export default async function StudentPage({ params, searchParams }: {
   const { data: s } = await db.from('leaderboard').select('*').eq('id', id).maybeSingle();
   if (!s) notFound();
 
-  const { today, months: allMonths } = await availableMonths(db);
+  const { today, months: allMonths } = availableMonths();
   const win = pickMonth(sp.month, allMonths, today);
 
   const [{ data: posts }, { data: scrapes }, { data: handles }, { data: info },
-    { data: notes }, { data: history }, { data: snaps }, rows, prevRows, everyone] =
+    { data: notes }, { data: history }, { data: snaps }, rows, prevRows, everyone, rules] =
     await Promise.all([
       db.from('posts').select('id, shortcode, post_type, posted_at, url, source, excluded, excluded_reason, views, final_views')
         .eq('student_id', id)
@@ -55,8 +56,8 @@ export default async function StudentPage({ params, searchParams }: {
         .order('created_at', { ascending: false }).limit(8),
       db.from('handle_history').select('old_handle, new_handle, changed_at').eq('student_id', id)
         .order('changed_at', { ascending: false }),
-      db.from('students').select('heartbeat_url, heartbeat_user_id, intake_month, contract_months, contract_end, leave_date').eq('id', id).single(),
-      db.from('student_notes').select('id, body, author, created_at, contact_date').eq('student_id', id)
+      db.from('students').select('heartbeat_url, contract_months, contract_end, leave_date').eq('id', id).single(),
+      db.from('student_notes').select('id, body, channel, author, contact_date').eq('student_id', id).eq('automatic', false)
         .order('contact_date', { ascending: false }).order('created_at', { ascending: false }),
       db.from('audit_log').select('id, at, actor, action, detail').eq('student_id', id)
         .order('at', { ascending: false }).limit(15),
@@ -64,6 +65,7 @@ export default async function StudentPage({ params, searchParams }: {
       monthRows(db, win.m, win.upto),
       monthRows(db, win.prev, win.prevUpto),
       studentRows(db),
+      getRules(db),
     ]);
   const counted = (posts ?? []).filter((x) => !x.excluded);
   const excluded = (posts ?? []).filter((x) => x.excluded);
@@ -91,14 +93,12 @@ export default async function StudentPage({ params, searchParams }: {
   const at = order.findIndex((x) => x.id === id);
   const qs = (to: string) => `/students/${to}${sp.from ? `?from=${sp.from}` : ''}`;
   const row = everyone.find((x) => x.id === id);
-  const why = row ? needs(row) : [];
+  const h = row?.health;
+  // Private or not found: the one thing worth a warning here, because the numbers below stand still
+  const unreadable = s.status === 'active' && ['private', 'not_found', 'error'].includes(s.last_outcome ?? '');
 
   const monthsIn = Math.max(1, daysBetween(s.start_date, today) / 30.44);
   const avgPerMonth = counted.length / monthsIn;
-  // How long they've been in: days for the first month, then whole months
-  const daysIn = daysBetween(s.start_date, today);
-  const tenure = daysIn < 31 ? `${daysIn} ${daysIn === 1 ? 'day' : 'days'}` : `${Math.floor(daysIn / 30.44)} mo`;
-  const lastPostDays = row?.noPostDays ?? null;
   const contractLeft = info?.contract_end ? daysBetween(today, info.contract_end) : null;
   const contractTotal = info?.contract_end ? daysBetween(s.start_date, info.contract_end) : null;
   const RANGES = [['all', 'All time'], ['year', 'This year'], ['6m', 'Last 6 months'], ['1y', 'Last year']] as const;
@@ -106,13 +106,11 @@ export default async function StudentPage({ params, searchParams }: {
   const fromDay = { all: '', year: `${today.slice(0, 4)}-01-01`, '6m': addMonths(monthStart(today), -5), '1y': addDays(today, -365) }[range];
   const chart = (snaps ?? []).filter((x) => x.day >= fromDay).map((x) => ({ day: x.day, value: x.followers }));
 
-  // Per month for this student, last 12 months (or since joining)
-  const months12 = Array.from({ length: 12 }, (_, i) => addMonths(monthStart(today), i - 11))
-    .filter((m) => m >= monthStart(s.start_date));
-  const monthSpan = months12.length > 1
-    ? `${monthLabel(months12[0])} – ${monthLabel(months12[months12.length - 1])}` : monthLabel(months12[0]);
   const istDay = (t: string) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  const perMonth = months12.map((m) => {
+  const months = lastSixMonths(today), monthSpan = `${monthLabel(months[0])} – ${monthLabel(months[5])}`;
+  const perMonth = months.map((m) => {
+    // Before they joined there's nothing to show, only the empty month
+    if (m < monthStart(s.start_date)) return { m, current: false, growth: null, posts: null };
     const end = monthEnd(m) < today ? monthEnd(m) : today;
     const f0 = followersOn(snaps ?? [], m) ?? (snaps ?? []).find((x) => x.day >= m && x.day <= end)?.followers ?? null;
     const f1 = followersOn(snaps ?? [], end);
@@ -125,14 +123,15 @@ export default async function StudentPage({ params, searchParams }: {
   const reels = counted.filter((x) => x.views !== null)
     .map((x) => ({ ...x, v: x.final_views ?? x.views! })).sort((a, b) => b.v - a.v).slice(0, 10);
 
+  const since = (d: number | null | undefined, known: boolean | undefined) =>
+    !known ? '–' : d === null || d === undefined ? 'never' : d === 0 ? 'today' : `${days(d)} ago`;
+
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-        <p className="text-ink-soft">
-          <Link href={sp.from === 'attention' ? '/attention' : '/students'} className="hover:text-ink font-bold">
-            {sp.from === 'attention' ? 'Needs attention' : 'Students'}
-          </Link> › {s.name}
-        </p>
+        <Link href={sp.from === 'attention' ? '/attention' : '/students'} className="text-ink-soft hover:text-ink font-bold">
+          ‹ {sp.from === 'attention' ? 'Needs attention' : 'Students'}
+        </Link>
         {at >= 0 && (
           <p className="flex items-center gap-2 text-ink-soft">
             {at > 0 && <Link href={qs(order[at - 1].id)} className="chip" aria-label="Previous student">‹</Link>}
@@ -145,31 +144,30 @@ export default async function StudentPage({ params, searchParams }: {
       <div className="flex flex-wrap items-end justify-between gap-4 mt-2 mb-5">
         <div>
           <h1 className="display text-5xl">{s.name}</h1>
-          <p className="text-sm mt-1 flex flex-wrap gap-x-4 gap-y-1">
+          <p className="text-sm mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
             <a className="font-bold text-brand hover:underline" href={`https://instagram.com/${s.ig_handle}`} target="_blank" rel="noreferrer">
               @{s.ig_handle} on Instagram ↗
             </a>
-            {info?.heartbeat_url
-              ? <a className="font-bold text-brand hover:underline" href={info.heartbeat_url} target="_blank" rel="noreferrer">Member page on Heartbeat ↗</a>
-              : info?.heartbeat_user_id ? <span className="text-ink-soft">Linked to Heartbeat</span>
-                : <Link href={`/roster?edit=${s.id}`} className="text-ink-soft hover:text-ink">Add Heartbeat e-mail</Link>}
+            {info?.heartbeat_url && (
+              <a className="font-bold text-brand hover:underline" href={info.heartbeat_url} target="_blank" rel="noreferrer">Member page on Heartbeat ↗</a>
+            )}
+            {unreadable && (
+              <Link href="/troubleshooting" className="text-xs font-bold rounded-full px-2.5 py-1 bg-bad-soft text-bad">{OUTCOME_LABEL[s.last_outcome!]}</Link>
+            )}
           </p>
           <p className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 mt-3 rounded-full border border-rule bg-surface px-4 py-1.5 text-sm text-ink-soft">
-            <span>Member since <strong className="text-ink">{monthYear(info?.intake_month ?? s.start_date)}</strong> · {tenure}</span>
             {info?.contract_months && <span>{info.contract_months}-month contract</span>}
-            {s.status === 'left' && info?.leave_date
-              ? <strong className="text-ink">Left {day(info.leave_date)}</strong>
+            {isFormer(s)
+              ? <strong className="text-ink">{s.status === 'refunded' ? 'Refunded' : 'Left'}{info?.leave_date && ` ${day(info.leave_date)}`}</strong>
               : contractLeft !== null && contractTotal ? (
                 <>
                   <span className="w-28 h-1.5 bg-rule rounded-full overflow-hidden" aria-hidden>
-                    <span className={`block h-full rounded-full ${contractLeft <= 30 ? 'bg-bad' : 'bg-brand'}`}
+                    <span className={`block h-full rounded-full ${contractLeft <= rules.contract_red_days ? 'bg-bad' : 'bg-brand'}`}
                       style={{ width: `${Math.min(100, Math.max(0, (1 - contractLeft / contractTotal) * 100))}%` }} />
                   </span>
-                  <span>
-                    <strong className={contractLeft <= 30 ? 'text-bad' : 'text-ink'}>
-                      {contractLeft < 0 ? `ended ${days(-contractLeft)} ago` : `${days(contractLeft)} left`}
-                    </strong> · ends {longDate(info!.contract_end!)}
-                  </span>
+                  <strong title={`Ends ${longDate(info!.contract_end!)}`} className={contractLeft <= rules.contract_red_days ? 'text-bad' : 'text-ink'}>
+                    {contractLeft < 0 ? `ended ${days(-contractLeft)} ago` : `${days(contractLeft)} left`}
+                  </strong>
                 </>
               ) : <Link href={`/roster?edit=${s.id}`} className="hover:text-ink">Add contract end date</Link>}
           </p>
@@ -184,17 +182,6 @@ export default async function StudentPage({ params, searchParams }: {
         </div>
       </div>
 
-      {why.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-4">
-          {why.map((w) => (
-            <Link key={w} href={w === 'data' ? '/troubleshooting' : `/attention?f=${w}`}
-              className="text-xs font-bold rounded-full px-2.5 py-1 bg-bad-soft text-bad">
-              {w === 'data' ? OUTCOME_LABEL[s.last_outcome ?? 'never_scraped'] : NEED_LABEL[w]}
-            </Link>
-          ))}
-        </div>
-      )}
-
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
         <Kpi label="Followers" value={compact(me?.followers_end ?? null)}>
           <RankLine r={rFollowers} />
@@ -203,9 +190,8 @@ export default async function StudentPage({ params, searchParams }: {
           tone={(me?.follower_growth ?? 0) > 0 ? 'good' : (me?.follower_growth ?? 0) < 0 ? 'bad' : undefined}>
           <RankLine r={rGrowth} />
         </Kpi>
-        <Kpi label="Last seen on Heartbeat" tone={(row?.lastSeenDays ?? 0) >= 14 ? 'bad' : undefined}
-          value={row?.lastSeen && row.lastSeenDays !== null ? daysAgo(row.lastSeenDays) : '–'}>
-          {!row?.heartbeatLinked && <Link href={`/roster?edit=${s.id}`} className="text-xs text-ink-soft hover:text-ink">not linked: add their email</Link>}
+        <Kpi label="Last seen on Heartbeat" tone={h?.hb_hit ? 'bad' : undefined} value={since(h?.hb_days, h?.hb_linked)}>
+          {h && !h.hb_linked && <Link href={`/roster?edit=${s.id}`} className="text-xs text-ink-soft hover:text-ink">not linked: add their e-mail</Link>}
         </Kpi>
         <Kpi label="Posts" value={me?.posts ?? 0}>
           <RankLine r={rPosts} />
@@ -213,10 +199,7 @@ export default async function StudentPage({ params, searchParams }: {
         <Kpi label="Avg. posts per month" value={<>{avgPerMonth.toFixed(1)} <span className="text-sm font-semibold text-ink-soft">/ month</span></>}>
           <span className="text-xs text-ink-soft">{counted.length} posts total</span>
         </Kpi>
-        <Kpi label="Days since last post" tone={(lastPostDays ?? 0) >= 14 ? 'bad' : undefined}
-          value={lastPostDays === null ? '–' : <>{lastPostDays} <span className="text-sm font-semibold text-ink-soft">{lastPostDays === 1 ? 'day' : 'days'}</span></>}>
-          {!s.last_post_at && <span className="text-xs text-ink-soft">no post since joining</span>}
-        </Kpi>
+        <Kpi label="Last post" tone={h?.post_hit ? 'bad' : undefined} value={since(h?.post_days, h?.post_known)} />
       </div>
 
       <section className="card p-5 mb-8">
@@ -237,14 +220,12 @@ export default async function StudentPage({ params, searchParams }: {
           <h2 className="display text-2xl">Follower growth per month</h2>
           <p className="text-xs text-ink-soft mb-2">{monthSpan}</p>
           <ColumnChart title={`Follower growth of @${s.ig_handle} per month`} format={(v) => compact(Math.round(v))}
-            color="#2f8f52" tint="#a9d3b5"
             data={perMonth.map((x) => ({ label: monthLabel(x.m, { short: true }), value: x.growth, partial: x.current }))} />
         </section>
         <section className="card p-5">
           <h2 className="display text-2xl">Posts per month</h2>
           <p className="text-xs text-ink-soft mb-2">{monthSpan}</p>
           <ColumnChart title={`Posts by @${s.ig_handle} per month`} format={(v) => String(Math.round(v))}
-            color="#d9661a" tint="#f2c3a0"
             data={perMonth.map((x) => ({ label: monthLabel(x.m, { short: true }), value: x.posts, partial: x.current }))} />
         </section>
       </div>
@@ -252,12 +233,9 @@ export default async function StudentPage({ params, searchParams }: {
       <details className="card mb-4 border-t-4 !border-t-gold">
         <summary className="flex flex-wrap items-baseline gap-3 px-5 py-4 cursor-pointer list-none">
           <h2 className="display text-2xl">Best Reels</h2>
-          <span className="text-sm text-ink-soft">
-            {reels[0] ? <>Top: <strong className="text-ink">{compact(reels[0].v)} views</strong> · {longDate(istDay(reels[0].posted_at))}</> : 'No Reels yet'}
-          </span>
           <span className="ml-auto text-xs text-ink-soft">▾</span>
         </summary>
-        {!!reels.length && (
+        {!reels.length ? <p className="px-5 pb-4 text-sm text-ink-soft">No Reels yet.</p> : (
           <ol className="px-5 pb-4 space-y-1.5 text-sm">
             {reels.map((r, i) => (
               <li key={r.id} className="flex items-center gap-3">
@@ -273,11 +251,11 @@ export default async function StudentPage({ params, searchParams }: {
 
       <section className="card p-5 mb-8">
         <h2 className="display text-2xl">Contact log</h2>
-        <p className="text-sm text-ink-soft mb-3">Notes for the team: calls, messages, how they’re doing</p>
-        <ActionForm action={addNote} submit="Add note" resetOnSuccess className="flex flex-wrap items-start gap-3 [&>div]:mt-0">
+        <ActionForm action={addNote} submit="Add note" resetOnSuccess className="flex flex-wrap items-start gap-3 mt-3 [&>div]:mt-0">
           <input type="hidden" name="student_id" value={s.id} />
-          <textarea name="body" required rows={2} placeholder="e.g. Wrote her on Heartbeat, feels motivated again"
-            className="field flex-1 min-w-64 !border-dashed" aria-label="Note" />
+          <textarea name="body" required rows={2} maxLength={2000} placeholder="Write a note…"
+            className="field basis-full" aria-label="Note" />
+          <select name="channel" className="field !w-auto" aria-label="Channel">{CHANNELS.map((c) => <option key={c}>{c}</option>)}</select>
           <input name="contact_date" type="date" required defaultValue={today} max={today} className="field !w-40" aria-label="Date" />
         </ActionForm>
         {notes?.length ? (
@@ -286,7 +264,7 @@ export default async function StudentPage({ params, searchParams }: {
               <li key={n.id} className="border-l-2 border-brand pl-3">
                 <p className="whitespace-pre-line">{n.body}</p>
                 <div className="text-xs text-ink-soft mt-1 flex items-center gap-2">
-                  {longDate(n.contact_date)} · {n.author}
+                  {longDate(n.contact_date)}{n.channel && ` · ${n.channel}`} · {n.author}
                   <form action={deleteNote} className="inline">
                     <input type="hidden" name="note_id" value={n.id} />
                     <input type="hidden" name="student_id" value={s.id} />

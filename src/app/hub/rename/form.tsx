@@ -5,6 +5,12 @@ import { requestRename } from '../actions';
 
 export function RenameForm() {
   const [state, run, pending] = useActionState(requestRename, undefined);
+  if (state?.done) return (
+    <div role="status">
+      <p className="display text-3xl">Already done ✓</p>
+      <p className="text-sm mt-2">Your handle here is already @{state.done}. All your posts, rewards and stamps are on it, nothing else to do.</p>
+    </div>
+  );
   return (
     <form action={run} className="space-y-3">
       <label className="block text-sm">

@@ -1,68 +1,95 @@
 import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
-import { istToday } from '@/lib/period';
-import { followupBase, tasksOf } from '@/lib/followups-data';
+import { addDays, daysBetween, istToday } from '@/lib/period';
+import { attentionData } from '@/lib/attention-data';
 import {
-  BACK_REASONS, CHANNELS, CHECKIN_LABEL, LOST_REASONS, LOST_SHORT, OUTCOMES, TOPICS,
-  dueText, istDay, shortDate, type Task,
-} from '@/lib/followups';
-import { closeCheckin, editStep, logContact, reopenTask, scheduleCheckin } from '@/app/followup-actions';
-import { StepForm } from '@/components/forms';
-import {
-  Badge, Contract, Days, Dot, Facts, GroupRow, LastContact, Panel, SectionHead, TabChip, ago,
-} from '@/components/followups';
+  ASC_FIRST, REASON_SHORT, SORT_KEYS, STATUS, TABS, dotColor, dueText, istDay, shortDate, sortRows,
+  type Case, type Row, type Rules, type Status, type Tab,
+} from '@/lib/attention';
+import type { StudentRow } from '@/lib/stats';
+import type { Dir } from '@/lib/sort';
+import { Contract, Days, Dot, LastContact, StatusTag, TabChip } from '@/components/attention';
+import { NoteForm, StatusPicker } from '@/components/case-controls';
+import { PanelKeys } from '@/components/panel-keys';
+import { SortTh } from '@/components/sort-header';
+import { ToastArea } from '@/components/undo-toast';
 import { Empty, PageTitle } from '@/components/ui';
 
-type Tab = 'today' | 'progress' | 'scheduled' | 'back' | 'lost' | 'history';
-const BACK_WINDOW = 90;   // Back on track lists confirmations from the last 90 days
+type DB = Awaited<ReturnType<typeof teamClient>>['db'];
+type Line = Row & { s: StudentRow };
+const TAB_KEYS = Object.keys(TABS) as Tab[];
+const EMPTY: Record<Tab, string> = {
+  today: 'All done for today. Nice work.', progress: 'No conversations going.', scheduled: 'Nothing scheduled.',
+  back: 'Nobody confirmed as back on track yet.', lost: 'Nobody is marked as lost.',
+};
 
 export default async function Attention({ searchParams }: {
-  searchParams: Promise<{ tab?: string; q?: string; task?: string }>;
+  searchParams: Promise<{ tab?: string; q?: string; open?: string; sort?: string; dir?: string }>;
 }) {
-  const { db, user } = await teamClient();
+  const { db } = await teamClient();
   const sp = await searchParams;
-  const tab = (['today', 'progress', 'scheduled', 'back', 'lost', 'history'].includes(sp.tab ?? '') ? sp.tab : 'today') as Tab;
+  const tab = (['history', ...TAB_KEYS].includes(sp.tab ?? '') ? sp.tab : 'today') as Tab | 'history';
   const q = (sp.q ?? '').trim().toLowerCase().replace(/^@/, '');
+  const sort = sp.sort && SORT_KEYS.includes(sp.sort) ? { key: sp.sort, dir: (sp.dir === 'asc' ? 'asc' : 'desc') as Dir } : null;
   const today = istToday();
-  const { byId, healthBy, rules } = await followupBase(db);
-  const all = (await tasksOf(db, 'checkin')).filter((t) => byId.has(t.student_id));
-  const match = (t: Task) => !q || byId.get(t.student_id)!.ig_handle.includes(q);
-  const sev = (t: Task) => ({ red: 0, yellow: 1, green: 2 }[healthBy.get(t.student_id)?.health ?? 'green']);
+  const { byId, cases, rules } = await attentionData(db);
 
-  // The latest check-in per student decides the Back on track and Lost tabs
-  const latest = new Map<string, Task>();
-  for (const t of all) if (!latest.has(t.student_id)) latest.set(t.student_id, t);
-  const cutoff = Date.now() - BACK_WINDOW * 864e5;
-  const lists: Record<Exclude<Tab, 'history'>, Task[]> = {
-    today: all.filter((t) => t.status === 'open').sort((a, b) => sev(a) - sev(b) || a.due_on!.localeCompare(b.due_on!)),
-    progress: all.filter((t) => t.status === 'in_progress').sort((a, b) => sev(a) - sev(b) || a.since.localeCompare(b.since)),
-    scheduled: all.filter((t) => t.status === 'scheduled').sort((a, b) => a.due_on!.localeCompare(b.due_on!)),
-    back: [...latest.values()].filter((t) => t.status === 'back_on_track' && Date.parse(t.closed_at!) >= cutoff)
-      .sort((a, b) => b.closed_at!.localeCompare(a.closed_at!)),
-    lost: [...latest.values()].filter((t) => t.status === 'lost').sort((a, b) => b.closed_at!.localeCompare(a.closed_at!)),
+  const line = (c: Case): Line => {
+    const s = byId.get(c.student_id)!, h = s.health;
+    return {
+      c, s, handle: s.ig_handle, color: dotColor(h?.health ?? 'green', s.contractDays, rules),
+      hb: h?.hb_days ?? null, post: h?.post_days ?? null, hbKnown: h?.hb_linked ?? false, postKnown: h?.post_known ?? false,
+      contract: s.contractDays, contact: s.lastNote ? daysBetween(s.lastNote.contact_date, today) : null,
+    };
   };
-  const counts = Object.fromEntries(Object.entries(lists).map(([k, v]) => [k, v.length])) as Record<keyof typeof lists, number>;
-  const health = [...healthBy.values()].filter((h) => byId.has(h.student_id));
-  const shown = tab === 'history' ? [] : lists[tab].filter(match);
+  const all = cases.map(line);
+  const counts = Object.fromEntries(TAB_KEYS.map((t) => [t, all.filter((r) => r.c.tab === t).length])) as Record<Tab, number>;
+  const match = (s: StudentRow) => !q || s.ig_handle.includes(q) || s.name.toLowerCase().includes(q);
+  const sorted = tab === 'history' ? [] : sortRows(all.filter((r) => r.c.tab === tab && match(r.s)), tab, sort) as Line[];
+  // Today in two parts, each sorted on its own
+  const groups: [string | null, Line[]][] = tab === 'today'
+    ? [['Overdue', sorted.filter((r) => r.c.due_on < today)], ['Due today', sorted.filter((r) => r.c.due_on >= today)]]
+    : [[null, sorted]];
+  const shown = groups.flatMap(([, rows]) => rows);
+  const health = [...byId.values()].map((s) => s.health?.health ?? 'green');
 
-  const href = (p: { tab?: Tab; task?: number | null }) => {
+  const href = (p: { tab?: string; open?: string | null; sort?: { key: string; dir: Dir } }) => {
     const u = new URLSearchParams();
-    const t = p.tab ?? tab;
+    const t = p.tab ?? tab, o = p.sort ?? (p.tab ? null : sort);
     if (t !== 'today') u.set('tab', t);
     if (q) u.set('q', q);
-    if (p.task) u.set('task', String(p.task));
-    const s = u.toString();
-    return `/attention${s ? `?${s}` : ''}`;
+    if (o) { u.set('sort', o.key); u.set('dir', o.dir); }
+    if (p.open) u.set('open', p.open);
+    return `/attention${u.size ? `?${u}` : ''}`;
   };
-  const open = sp.task ? all.find((t) => t.id === Number(sp.task)) : undefined;
+  const open = all.find((r) => r.s.id === sp.open);
+  const at = open ? shown.findIndex((r) => r.s.id === open.s.id) : -1;
+  const closed = tab === 'back' || tab === 'lost';
+
+  const th = (label: string, k: string, right = false) => (
+    <SortTh label={label} k={k} sort={sort ?? { key: '', dir: 'asc' }} href={(s) => href({ sort: s })}
+      firstDir={ASC_FIRST.includes(k) ? 'asc' : 'desc'} align={right ? 'right' : 'left'} />
+  );
+  const link = (r: Line, text: React.ReactNode) => (
+    <Link href={href({ open: r.s.id })} scroll={false} className="inline-flex items-center gap-2 font-extrabold after:absolute after:inset-0">
+      <Dot c={r.color} />{text}
+    </Link>
+  );
+  const values = (r: Line) => (
+    <>
+      <td className="text-right"><Days d={r.hb} known={r.hbKnown} limit={rules.checkin_heartbeat_days} why="Not linked to Heartbeat" /></td>
+      <td className="text-right"><Days d={r.post} known={r.postKnown} limit={rules.checkin_post_days} why="We can’t read this profile right now" /></td>
+      <td className="text-right"><Contract days={r.contract} limit={rules.contract_red_days} /></td>
+    </>
+  );
 
   return (
-    <>
+    <ToastArea>
       <PageTitle title="Needs attention">
         <div className="flex gap-2">
           {(['red', 'yellow', 'green'] as const).map((h) => (
-            <span key={h} className="chip !cursor-default inline-flex items-center gap-1.5 capitalize">
-              <Dot h={h} /> <span className="tnum font-extrabold">{health.filter((x) => x.health === h).length}</span> {h}
+            <span key={h} className="chip capitalize">
+              <Dot c={h} /> <span className="tnum font-extrabold">{health.filter((x) => x === h).length}</span> {h}
             </span>
           ))}
         </div>
@@ -70,14 +97,12 @@ export default async function Attention({ searchParams }: {
 
       <div className="card p-4">
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <div className="flex gap-1.5">
-            <TabChip href={href({ tab: 'today' })} active={tab === 'today'} label="Today" n={counts.today} />
-            <TabChip href={href({ tab: 'progress' })} active={tab === 'progress'} label="In progress" n={counts.progress} />
-            <TabChip href={href({ tab: 'scheduled' })} active={tab === 'scheduled'} label="Scheduled" n={counts.scheduled} />
-          </div>
-          <span className="w-px h-6 bg-rule mx-1" />
-          <TabChip href={href({ tab: 'back' })} active={tab === 'back'} label="Back on track" n={counts.back} />
-          <TabChip href={href({ tab: 'lost' })} active={tab === 'lost'} label="Lost" n={counts.lost} />
+          {TAB_KEYS.map((t) => (
+            <span key={t} className="contents">
+              {t === 'back' && <span className="w-px h-6 bg-rule mx-1" />}
+              <TabChip href={href({ tab: t })} active={tab === t} label={TABS[t]} n={counts[t]} />
+            </span>
+          ))}
           <TabChip href={href({ tab: 'history' })} active={tab === 'history'} label="History" />
           <form className="ml-auto" action="/attention">
             {tab !== 'today' && <input type="hidden" name="tab" value={tab} />}
@@ -85,263 +110,179 @@ export default async function Attention({ searchParams }: {
           </form>
         </div>
 
-        {tab === 'history' ? <History db={db} byId={byId} q={q} me={user.email} />
-          : !shown.length ? (
-            <Empty title={q ? 'Nobody matches that handle' : EMPTY[tab][0]}>{q ? undefined : EMPTY[tab][1]}</Empty>
-          ) : tab === 'back' || tab === 'lost' ? (
-            <div className="overflow-x-auto">
-              <table className="table">
-                <thead><tr>
-                  <th>Student</th><th>Status</th>{tab === 'lost' && <th>Reason</th>}
-                  <th className="text-right">Heartbeat</th><th className="text-right">Post</th><th className="text-right">Contract</th><th className="text-right">Last contact</th>
-                </tr></thead>
-                <tbody>
-                  {shown.map((t) => {
-                    const s = byId.get(t.student_id)!, h = healthBy.get(t.student_id);
-                    const again = h?.health === 'green';
-                    return (
-                      <tr key={t.id} className={`relative ${open?.id === t.id ? 'bg-brand-soft' : ''}`}>
-                        <td><Link href={href({ task: t.id })} scroll={false} className="font-extrabold after:absolute after:inset-0">@{s.ig_handle}</Link></td>
-                        <td>{tab === 'back' ? <Badge tone="good">Back on track</Badge> : again ? <Badge tone="good">Active again</Badge> : <Badge>Lost</Badge>}</td>
-                        {tab === 'lost' && <td><Badge>{LOST_SHORT[t.reason ?? ''] ?? t.reason ?? '–'}</Badge></td>}
-                        <td className="text-right"><Days d={h?.hb_days} from={rules.checkin_heartbeat_days} strong={rules.strong_red_days} /></td>
-                        <td className="text-right"><Days d={h?.post_days} from={rules.checkin_post_days} strong={rules.strong_red_days} /></td>
-                        <td className="text-right"><Contract days={s.contractDays} rules={rules} /></td>
-                        <td className="text-right relative z-10"><LastContact s={s} /></td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="table">
-                <thead><tr>
-                  <th className="w-6" /><th>Task</th><th>Status</th><th>Student</th>
-                  <th className="text-right">Heartbeat</th><th className="text-right">Post</th><th className="text-right">Contract</th>
-                  <th className="text-right">{tab === 'scheduled' ? 'Back on' : 'Due'}</th><th className="text-right">Last contact</th>
-                </tr></thead>
-                <tbody>
-                  {(tab === 'today'
-                    ? [['Overdue', shown.filter((t) => t.due_on! < today)], ['Due today', shown.filter((t) => t.due_on! >= today)]] as [string, Task[]][]
-                    : [[null, shown]] as [null, Task[]][]
-                  ).map(([group, rows]: [string | null, Task[]]) => rows.length ? [
-                    group && <GroupRow key={group} label={group} n={rows.length} cols={9} />,
-                    ...rows.map((t) => {
-                      const s = byId.get(t.student_id)!, h = healthBy.get(t.student_id);
-                      return (
-                        <tr key={t.id} className={`relative ${open?.id === t.id ? 'bg-brand-soft' : ''}`}>
-                          <td><Dot h={h?.health} /></td>
-                          <td><Link href={href({ task: t.id })} scroll={false} className="font-extrabold after:absolute after:inset-0">Check-in</Link></td>
-                          <td><StatusBadge t={t} green={h?.health === 'green'} /></td>
-                          <td className="font-bold">@{s.ig_handle}</td>
-                          <td className="text-right"><Days d={h?.hb_days} from={rules.checkin_heartbeat_days} strong={rules.strong_red_days} /></td>
-                          <td className="text-right"><Days d={h?.post_days} from={rules.checkin_post_days} strong={rules.strong_red_days} /></td>
-                          <td className="text-right"><Contract days={s.contractDays} rules={rules} /></td>
-                          <td className="text-right font-bold whitespace-nowrap">
-                            {tab === 'today' ? dueText(t.due_on!, today) : tab === 'scheduled' ? shortDate(t.due_on!) : `since ${shortDate(istDay(t.since))}`}
-                          </td>
-                          <td className="text-right relative z-10"><LastContact s={s} /></td>
+        {tab === 'history' ? <History db={db} byId={byId} match={match} today={today} href={(id) => href({ open: id })} />
+          : !shown.length ? <Empty title={q ? 'No match for this filter.' : EMPTY[tab]} />
+            : (
+              <div className="overflow-x-auto">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      {closed ? <>{th('Student', 'student')}{th('Status', 'status')}{th('Reason', 'reason')}</>
+                        : <>{th('Task', 'task')}{th('Status', 'status')}{th('Student', 'student')}</>}
+                      {th('Heartbeat', 'heartbeat', true)}{th('Post', 'post', true)}{th('Contract', 'contract', true)}
+                      {!closed && th('Due', 'due', true)}{th('Last contact', 'contact', true)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups.map(([group, rows]) => rows.length > 0 && [
+                      group && (
+                        <tr key={group} className="bg-paper/60">
+                          <td colSpan={8} className="!py-1.5 text-sm font-extrabold">{group} <span className="tnum text-xs text-ink-soft ml-1">{rows.length}</span></td>
                         </tr>
-                      );
-                    }),
-                  ] : null)}
-                </tbody>
-              </table>
-            </div>
-          )}
+                      ),
+                      ...rows.map((r) => (
+                        <tr key={r.s.id} className={`relative ${open?.s.id === r.s.id ? 'bg-brand-soft' : ''}`}>
+                          {closed
+                            ? <><td>{link(r, `@${r.handle}`)}</td><td><StatusTag s={r.c.status} /></td><td>{REASON_SHORT[r.c.reason ?? ''] ?? '–'}</td></>
+                            : <><td>{link(r, 'Check-in')}</td><td><StatusTag s={r.c.status} /></td><td className="font-bold">@{r.handle}</td></>}
+                          {values(r)}
+                          {!closed && (
+                            <td className={`text-right font-bold whitespace-nowrap ${tab === 'today' && r.c.due_on < today ? 'text-bad' : ''}`}>
+                              {tab === 'today' ? dueText(r.c.due_on, today) : tab === 'scheduled' ? shortDate(r.c.due_on) : `since ${shortDate(istDay(r.c.since))}`}
+                            </td>
+                          )}
+                          <td className="text-right relative z-10"><LastContact days={r.contact} note={r.s.lastNote} /></td>
+                        </tr>
+                      )),
+                    ])}
+                  </tbody>
+                </table>
+              </div>
+            )}
       </div>
 
-      {open && (() => {
-        // ↑/↓ step through this tab's list; a task that just moved to another tab has no neighbours here
-        const list = tab === 'history' ? [] : lists[tab].filter(match);
-        const i = list.findIndex((t) => t.id === open.id);
-        return (
-          <CheckinPanel
-            t={open} byId={byId} healthBy={healthBy} rules={rules} today={today} db={db}
-            prev={i > 0 ? href({ task: list[i - 1].id }) : null}
-            next={i >= 0 && i < list.length - 1 ? href({ task: list[i + 1].id }) : null}
-            place={i >= 0 ? `${i + 1} of ${list.length}` : ''} close={href({ task: null })}
-          />
-        );
-      })()}
-    </>
+      {open && (
+        <Panel key={open.s.id} r={open} rules={rules} today={today} db={db} close={href({ open: null })}
+          prev={at > 0 ? href({ open: shown[at - 1].s.id }) : null}
+          next={at >= 0 && at < shown.length - 1 ? href({ open: shown[at + 1].s.id }) : null}
+          place={at >= 0 ? `${at + 1} of ${shown.length}` : ''} />
+      )}
+    </ToastArea>
   );
 }
 
-const EMPTY: Record<Exclude<Tab, 'history'>, [string, string]> = {
-  today: ['Nothing to do today', `A check-in appears when a student hasn’t been on Heartbeat or hasn’t posted for a while (see the rules in Settings).`],
-  progress: ['No conversations going', 'Log a contact on a check-in in Today and it moves here.'],
-  scheduled: ['Nothing scheduled', 'Scheduled check-ins come back to Today on their date.'],
-  back: ['Nobody confirmed back on track lately', 'Students confirmed back on track in the last 90 days show here.'],
-  lost: ['Nobody marked as lost', 'Students marked as lost show here. They get no new check-in until reopened.'],
-};
-
-function StatusBadge({ t, green }: { t: Task; green: boolean }) {
-  if (t.status === 'open') return <Badge tone={t.label === 'relapsed' ? 'bad' : t.label === 'follow_up' ? 'warm' : 'plain'}>{CHECKIN_LABEL[t.label ?? 'new']}</Badge>;
-  if (green) return <Badge tone="good">Active again</Badge>;
-  if (t.status === 'scheduled') return <Badge>Scheduled</Badge>;
-  return <Badge tone={t.label === 'in_conversation' ? 'warm' : 'plain'}>{CHECKIN_LABEL[t.label ?? 'waiting']}</Badge>;
+function Head({ children }: { children: React.ReactNode }) {
+  return <h3 className="text-xs font-extrabold uppercase tracking-wide text-ink-soft mt-6 mb-2">{children}</h3>;
 }
 
-type DB = Awaited<ReturnType<typeof teamClient>>['db'];
-type Base = Awaited<ReturnType<typeof followupBase>>;
-
-async function CheckinPanel({ t, byId, healthBy, rules, today, db, prev, next, place, close }: {
-  t: Task; byId: Base['byId']; healthBy: Base['healthBy']; rules: Base['rules']; today: string; db: DB;
-  prev: string | null; next: string | null; place: string; close: string;
+/** Right-hand panel for one student, the same in every tab: status, add a note, history. */
+async function Panel({ r, rules, today, db, prev, next, place, close }: {
+  r: Line; rules: Rules; today: string; db: DB; prev: string | null; next: string | null; place: string; close: string;
 }) {
-  const s = byId.get(t.student_id)!, h = healthBy.get(t.student_id);
-  const { data: notes } = await db.from('student_notes').select('id, body, channel, contact_date, created_at, author')
-    .eq('student_id', t.student_id).order('created_at', { ascending: false }).limit(20);
-  const plus = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-  const contactForm = (button: string) => (
-    <StepForm action={logContact} className="grid grid-cols-2 gap-2">
-      <input type="hidden" name="task_id" value={t.id} />
-      <select name="channel" className="field" aria-label="Channel">{CHANNELS.map((c) => <option key={c}>{c}</option>)}</select>
-      <select name="topic" className="field" aria-label="Topic">{TOPICS.map((c) => <option key={c}>{c}</option>)}</select>
-      <textarea name="note" rows={3} className="field col-span-2" placeholder="e.g. Wrote her on Heartbeat, feels motivated again – Lisa" />
-      <select name="outcome" className="field" aria-label="Outcome" defaultValue={t.label === 'in_conversation' ? 'in_conversation' : 'waiting'}>
-        {Object.entries(OUTCOMES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-      </select>
-      <button className="btn">{button}</button>
-    </StepForm>
-  );
+  const { c, s } = r;
+  const entries = await historyOf(db, { student: s.id });
+  const since = shortDate(istDay(c.since));
+  const ago = (d: number | null, known: boolean) => (!known ? 'n/a' : d === null ? 'never' : d === 0 ? 'today' : `${d} d ago`);
+  const red = (over: boolean) => (over ? 'font-bold text-bad' : '');
+  const facts: [string, React.ReactNode][] = [
+    ...(c.tab === 'back' || c.tab === 'lost'
+      ? [[c.tab === 'back' ? 'Confirmed' : 'Lost since', `${since} · ${REASON_SHORT[c.reason ?? ''] ?? '–'}`] as [string, string]] : []),
+    ['Health', <span key="h" className="inline-flex items-center gap-1.5 font-bold capitalize"><Dot c={r.color} />{r.color === 'black' ? 'Red, contract ending' : r.color}</span>],
+    ['Last seen', <span key="s" className={red(!!s.health?.hb_hit)}>{ago(r.hb, r.hbKnown)}</span>],
+    ['Last post', <span key="p" className={red(!!s.health?.post_hit)}>{ago(r.post, r.postKnown)}</span>],
+    ['Contract', <span key="c" className={red(r.contract !== null && r.contract <= rules.contract_red_days)}>
+      {r.contract === null ? '–' : r.contract < 0 ? `ended ${-r.contract} d ago` : `ends in ${r.contract} d`}</span>],
+  ];
+  const nav = (to: string | null, label: string, icon: string) => to
+    ? <Link href={to} scroll={false} className="btn btn-quiet !px-2.5 !py-1" aria-label={label}>{icon}</Link>
+    : <span className="btn btn-quiet !px-2.5 !py-1 opacity-40" aria-hidden>{icon}</span>;
 
   return (
-    <Panel title="Check-in" prev={prev} next={next} place={place} close={close}>
-      <p className="flex items-center gap-2 font-extrabold"><Dot h={h?.health} /><Link href={`/students/${s.id}`} className="hover:underline">@{s.ig_handle}</Link>
-        <span className="font-normal text-sm text-ink-soft">{s.name}</span></p>
-      <Facts health={h} rows={[
-        ['Last seen', <span key="a" className={h && h.hb_days !== null && h.hb_days >= rules.checkin_heartbeat_days ? 'text-bad font-bold' : ''}>{h?.hb_days === null ? 'not linked' : ago(h?.hb_days)}</span>],
-        ['Last post', <span key="b" className={h && h.post_days >= rules.checkin_post_days ? 'text-bad font-bold' : ''}>{ago(h?.post_days)}</span>],
-        ['Contract', s.contractDays === null ? '–' : s.contractDays < 0 ? `ended ${-s.contractDays} d ago` : `ends in ${s.contractDays} d`],
-        ['Last contact', s.lastNote ? ago(Math.round((Date.parse(today) - Date.parse(istDay(s.lastNote.created_at))) / 864e5)) : 'never'],
-      ]} />
-
-      {t.status === 'open' && (
-        <>
-          <SectionHead>Log contact</SectionHead>
-          {contactForm('Contacted → In progress')}
-          <SectionHead>Not now? Schedule it</SectionHead>
-          <StepForm action={scheduleCheckin} className="flex flex-wrap items-center gap-2">
-            <input type="hidden" name="task_id" value={t.id} />
-            <span className="text-sm">Show again in Today on</span>
-            <input type="date" name="on" min={plus(1)} defaultValue={plus(7)} className="field !w-auto" />
-            <button className="btn">Schedule</button>
-          </StepForm>
-          <details className="mt-4">
-            <summary className="text-sm font-bold text-ink-soft cursor-pointer">Mark as lost…</summary>
-            <StepForm action={closeCheckin} className="flex flex-wrap gap-2 mt-2">
-              <input type="hidden" name="task_id" value={t.id} /><input type="hidden" name="as" value="lost" />
-              <select name="reason" className="field !w-auto" aria-label="Reason">{Object.entries(LOST_REASONS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-              <button className="btn !bg-[#e8584f]">Lost</button>
-            </StepForm>
-          </details>
-        </>
-      )}
-
-      {(t.status === 'in_progress' || t.status === 'scheduled') && (
-        <>
-          <SectionHead>Log contact</SectionHead>
-          {contactForm(t.status === 'scheduled' ? 'Contacted → In progress' : 'Save note')}
-          <SectionHead>Close the conversation as</SectionHead>
-          <p className="text-xs text-ink-soft mb-2">
-            {h?.health === 'green' ? 'Active again: ' : 'Not active yet: '}
-            last post {h?.last_post_day ? shortDate(h.last_post_day) : 'none since joining'} · last Heartbeat {h?.last_login_day ? shortDate(h.last_login_day) : 'never'} (as of the last daily update).
-          </p>
-          <div className="space-y-2">
-            <StepForm action={closeCheckin} className="grid grid-cols-2 gap-2">
-              <input type="hidden" name="task_id" value={t.id} /><input type="hidden" name="as" value="back_on_track" />
-              <select name="reason" className="field" aria-label="How">{BACK_REASONS.map((r) => <option key={r}>{r}</option>)}</select>
-              <button className="btn !bg-[#3fae6a]">Confirm back on track</button>
-            </StepForm>
-            <StepForm action={scheduleCheckin} className="grid grid-cols-2 gap-2">
-              <input type="hidden" name="task_id" value={t.id} />
-              <input type="date" name="on" min={plus(1)} defaultValue={plus(rules.schedule_days)} className="field" aria-label="Check again on" />
-              <button className="btn btn-quiet">Schedule</button>
-            </StepForm>
-            <StepForm action={closeCheckin} className="grid grid-cols-2 gap-2">
-              <input type="hidden" name="task_id" value={t.id} /><input type="hidden" name="as" value="lost" />
-              <select name="reason" className="field" aria-label="Reason">{Object.entries(LOST_REASONS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-              <button className="btn !bg-[#e8584f]">Lost</button>
-            </StepForm>
-          </div>
-        </>
-      )}
-
-      {(t.status === 'back_on_track' || t.status === 'lost') && (
-        <div className="mt-4">
-          <p className="text-sm mb-2">
-            {t.status === 'lost' ? 'Marked as lost' : 'Confirmed back on track'} on {shortDate(istDay(t.closed_at!))}
-            {t.reason && <> · {LOST_SHORT[t.reason] ?? t.reason}</>}
-          </p>
-          <StepForm action={reopenTask} className="flex gap-2"><input type="hidden" name="task_id" value={t.id} /><button className="btn btn-quiet">Reopen</button></StepForm>
-        </div>
-      )}
-
-      <SectionHead>History</SectionHead>
-      {notes?.length ? (
+    <aside aria-label={`Check-in: @${s.ig_handle}`} className="fixed inset-y-0 right-0 z-40 w-full sm:w-[440px] overflow-y-auto bg-[#faf5ec] border-l border-rule shadow-2xl p-5">
+      <PanelKeys prev={prev} next={next} close={close} />
+      <div className="flex items-center gap-2 mb-3">
+        {nav(prev, 'Previous', '↑')}{nav(next, 'Next', '↓')}
+        <span className="text-sm text-ink-soft tnum">{place}</span>
+        <Link href={close} scroll={false} className="ml-auto text-2xl leading-none text-ink-soft hover:text-ink" aria-label="Close">×</Link>
+      </div>
+      <h2 className="display text-2xl flex items-center gap-2">
+        <Dot c={r.color} /><span>Check-in: <Link href={`/students/${s.id}?from=attention`} className="hover:underline">@{s.ig_handle}</Link></span>
+      </h2>
+      <dl className="rounded-xl bg-paper p-4 grid grid-cols-[7rem_1fr] gap-y-1.5 text-sm mt-4">
+        {facts.map(([k, v]) => <div key={k} className="contents"><dt className="text-ink-soft">{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <Head>Status</Head>
+      <StatusPicker taskId={c.task_id} handle={s.ig_handle} status={c.status} due={c.due_on} today={today} />
+      <Head>Add note</Head>
+      <NoteForm studentId={s.id} handle={s.ig_handle} />
+      <Head>History</Head>
+      {entries.length ? (
         <ol className="space-y-3 border-l-2 border-rule pl-4">
-          {notes.map((n) => (
-            <li key={n.id} className="relative text-sm">
-              <span className="absolute -left-[1.4rem] top-1.5 size-2.5 rounded-full bg-brand" />
-              <p className="flex items-center gap-2 font-bold">{shortDate(n.contact_date, true)} {n.channel && <Badge>{n.channel}</Badge>}</p>
-              <p className="whitespace-pre-line">{n.body}</p>
-              <p className="text-xs text-ink-soft">{n.author}</p>
+          {entries.map((e) => (
+            <li key={e.key} className="relative text-sm">
+              <span className={`absolute -left-[1.4rem] top-1.5 size-2.5 rounded-full ${e.note ? 'bg-brand' : 'bg-rule'}`} />
+              <EntryText e={e} />
+              <p className="text-xs text-ink-soft">{shortDate(e.day, true)} · {e.author === 'system' ? 'automatic' : e.author}</p>
             </li>
           ))}
         </ol>
-      ) : <p className="text-sm text-ink-soft">No contact yet.</p>}
-    </Panel>
+      ) : <p className="text-sm text-ink-soft">Nothing yet.</p>}
+    </aside>
   );
 }
 
-/** Every step the team took, newest first, with Edit (own notes) and Reopen (undo a task's latest step). */
-async function History({ db, byId, q, me }: { db: DB; byId: Base['byId']; q: string; me: string | undefined }) {
-  const { data } = await db.from('task_events').select('id, task_id, student_id, at, author, status, label, note, tasks!inner(kind, status)')
-    .eq('tasks.kind', 'checkin').order('at', { ascending: false }).order('id', { ascending: false }).limit(400);
-  const events = (data ?? []) as unknown as { id: number; task_id: number; student_id: string; at: string; author: string;
-    status: string; label: string | null; note: string | null; tasks: { kind: string; status: string } }[];
-  // Reopen only on a task's latest step, when the step before it was an open state
-  const byTask = new Map<number, typeof events>();
-  for (const e of events) byTask.set(e.task_id, [...(byTask.get(e.task_id) ?? []), e]);
-  const shown = events.filter((e) => e.author !== 'system' && byId.has(e.student_id) && (!q || byId.get(e.student_id)!.ig_handle.includes(q))).slice(0, 200);
-  if (!shown.length) return <Empty title="No history yet">Each step the team takes on a check-in shows here.</Empty>;
-  const STATUS: Record<string, string> = { open: 'Today', in_progress: 'In progress', scheduled: 'Scheduled', back_on_track: 'Back on track', lost: 'Lost' };
+// ───────────── history: notes and every status change, newest first ─────────────
+
+interface Entry {
+  key: string; student: string; at: string; day: string; author: string;
+  note?: { channel: string | null; body: string };
+  change?: { from: Status | null; to: Status; reason: string | null };
+}
+
+async function historyOf(db: DB, { student, since }: { student?: string; since?: string }): Promise<Entry[]> {
+  // Contacts written by a status change are left out: the change itself is already here
+  let notes = db.from('student_notes').select('id, student_id, body, channel, contact_date, created_at, author').eq('automatic', false);
+  let events = db.from('task_events').select('id, student_id, at, author, from_key, to_key, note').not('to_key', 'is', null);
+  if (student) { notes = notes.eq('student_id', student); events = events.eq('student_id', student); }
+  if (since) { notes = notes.gte('created_at', since); events = events.gte('at', since); }
+  const [{ data: n }, { data: e }] = await Promise.all([
+    notes.order('created_at', { ascending: false }).limit(300),
+    events.order('at', { ascending: false }).order('id', { ascending: false }).limit(300),
+  ]);
+  return [
+    ...(e ?? []).map((x): Entry => ({
+      key: `e${x.id}`, student: x.student_id, at: x.at, day: istDay(x.at), author: x.author,
+      change: {
+        from: x.from_key as Status | null, to: x.to_key as Status,
+        reason: !x.note ? null : x.to_key === 'scheduled' ? `until ${shortDate(x.note)}` : REASON_SHORT[x.note] ?? x.note,
+      },
+    })),
+    ...(n ?? []).map((x): Entry => ({
+      key: `n${x.id}`, student: x.student_id, at: x.created_at, day: x.contact_date, author: x.author, note: { channel: x.channel, body: x.body },
+    })),
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+function EntryText({ e }: { e: Entry }) {
+  if (e.change) {
+    const { from, to, reason } = e.change;
+    return <p><strong>{from ? `${STATUS[from]} → ` : ''}{STATUS[to]}</strong>{reason && ` · ${reason}`}</p>;
+  }
+  return (
+    <p className="whitespace-pre-line">
+      {e.note!.channel && <span className="mr-2 rounded-full bg-paper px-2 py-0.5 text-xs font-bold text-ink-soft">{e.note!.channel}</span>}
+      {e.note!.body}
+    </p>
+  );
+}
+
+/** Everything the team and the rules did in the last 30 days. */
+async function History({ db, byId, match, today, href }: {
+  db: DB; byId: Map<string, StudentRow>; match: (s: StudentRow) => boolean; today: string; href: (id: string) => string;
+}) {
+  const entries = (await historyOf(db, { since: `${addDays(today, -30)}T00:00:00+05:30` }))
+    .filter((e) => byId.has(e.student) && match(byId.get(e.student)!));
+  if (!entries.length) return <Empty title="No actions in the last 30 days yet." />;
   return (
     <ol className="divide-y divide-rule">
-      {shown.map((e) => {
-        const steps = byTask.get(e.task_id)!;
-        const canReopen = steps[0].id === e.id && steps[1] && ['open', 'in_progress', 'scheduled'].includes(steps[1].status) && e.tasks.status === e.status;
-        return (
-          <li key={e.id} className={`grid grid-cols-[5rem_12rem_1fr_auto] gap-3 py-3 text-sm ${steps[0].id === e.id ? '' : 'opacity-60'}`}>
-            <span className="text-ink-soft">{shortDate(istDay(e.at))}</span>
-            <span className="font-extrabold truncate">@{byId.get(e.student_id)!.ig_handle}</span>
-            <span>
-              <span className="font-bold">→ {STATUS[e.status] ?? e.status}</span>{e.label && <> {CHECKIN_LABEL[e.label] ?? e.label}</>}
-              {e.note && <span className="block text-ink-soft whitespace-pre-line">{e.note}</span>}
-              <span className="block text-xs text-ink-soft">{e.author}</span>
-            </span>
-            <span className="flex items-start gap-2">
-              {e.author === me && (
-                <details className="relative">
-                  <summary className="btn btn-quiet !py-1 text-xs list-none cursor-pointer">Edit</summary>
-                  <StepForm action={editStep} className="absolute right-0 z-20 mt-1 w-72 card p-3 flex flex-col gap-2">
-                    <input type="hidden" name="event_id" value={e.id} />
-                    <textarea name="note" rows={3} className="field" defaultValue={e.note ?? ''} />
-                    <button className="btn">Save</button>
-                  </StepForm>
-                </details>
-              )}
-              {canReopen && (
-                <StepForm action={reopenTask}><input type="hidden" name="task_id" value={e.task_id} /><button className="btn btn-quiet !py-1 text-xs">Reopen</button></StepForm>
-              )}
-            </span>
-          </li>
-        );
-      })}
+      {entries.map((e) => (
+        <li key={e.key} className="grid grid-cols-[4rem_1fr] sm:grid-cols-[4rem_13rem_1fr_auto] gap-x-3 gap-y-1 py-3 text-sm">
+          <span className="text-ink-soft">{shortDate(istDay(e.at))}</span>
+          <Link href={href(e.student)} scroll={false} className="font-extrabold truncate hover:underline">@{byId.get(e.student)!.ig_handle}</Link>
+          <div className="col-start-2 sm:col-start-auto"><EntryText e={e} /></div>
+          <span className="text-xs text-ink-soft col-start-2 sm:col-start-auto">{e.author === 'system' ? 'automatic' : e.author}</span>
+        </li>
+      ))}
     </ol>
   );
 }

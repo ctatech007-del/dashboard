@@ -1,55 +1,43 @@
-// Table cells shared by Students and Needs attention.
-import { daysAgo, relative } from '@/lib/format';
+// Table cells of the Students page.
+import { Days, Contract } from '@/components/attention';
+import type { Rules } from '@/lib/attention';
 import type { StudentRow } from '@/lib/stats';
 import { compact, signed } from '@/components/ui';
 
 export const monthYear = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'short', year: 'numeric' });
+export const isFormer = (s: { status: string }) => ['left', 'refunded'].includes(s.status);
+const Dash = () => <span className="text-ink-soft">–</span>;
 
 export function Followers({ s }: { s: StudentRow }) {
-  return <span className="font-extrabold tnum">{compact(s.followers)}</span>;
+  return (
+    <a href={`https://instagram.com/${s.ig_handle}`} target="_blank" rel="noreferrer" className="font-extrabold tnum whitespace-nowrap hover:underline"
+      aria-label={`${compact(s.followers)} followers, open @${s.ig_handle} on Instagram`}>
+      {compact(s.followers)} <span className="text-brand">↗</span>
+    </a>
+  );
 }
 
 /** Followers gained in the last 30 days */
 export function Growth({ s }: { s: StudentRow }) {
-  if (s.growth30 === null) return <span className="text-ink-soft">–</span>;
+  if (s.growth30 === null) return <Dash />;
   return <span className={`font-bold tnum ${s.growth30 > 0 ? 'text-good' : s.growth30 < 0 ? 'text-bad' : ''}`}>{signed(s.growth30)}</span>;
 }
 
-/** Days without a post: amber from a week, red from two. */
-export function NoPost({ s }: { s: StudentRow }) {
-  if (['left', 'refunded'].includes(s.status) || s.noPostDays === null) return <span className="text-ink-soft">–</span>;
-  const d = s.noPostDays;
-  return <span className={`font-bold tnum ${d >= 14 ? 'text-bad' : d >= 7 ? 'text-brand' : ''}`}>{d} d</span>;
+export function NoPost({ s, rules }: { s: StudentRow; rules: Rules }) {
+  if (!s.health) return <Dash />;
+  return <Days d={s.health.post_days} known={s.health.post_known} limit={rules.checkin_post_days} why="We can’t read this profile right now" />;
 }
 
-/** Latest Heartbeat login: amber from a week, red from two. */
-export function LastSeen({ s }: { s: StudentRow }) {
-  if (!s.heartbeatLinked) return <span className="text-xs text-ink-soft" title="Not matched to a Heartbeat member: add their email in the roster">not linked</span>;
-  if (!s.lastSeen) return <span className="text-ink-soft">never</span>;
-  const d = s.lastSeenDays ?? 0;
-  return <span className={`font-bold tnum ${d >= 14 ? 'text-bad' : d >= 7 ? 'text-brand' : ''}`}>{daysAgo(d)}</span>;
+/** Latest Heartbeat login */
+export function LastSeen({ s, rules }: { s: StudentRow; rules: Rules }) {
+  if (!s.health) return <Dash />;
+  return <Days d={s.health.hb_days} known={s.health.hb_linked} limit={rules.checkin_heartbeat_days} why="Not linked to Heartbeat: add their e-mail in the Roster" />;
 }
 
-/** Last note's age; hovering shows the note itself. */
-export function LastContact({ s }: { s: StudentRow }) {
-  if (!s.lastNote) return <span className="text-ink-soft">never</span>;
-  return (
-    <span className="relative group inline-block">
-      <span className="underline decoration-dotted underline-offset-4 cursor-help" tabIndex={0}>{relative(s.lastNote.created_at)}</span>
-      <span role="tooltip" className="invisible group-hover:visible group-focus-within:visible absolute right-0 top-6 z-10 w-64 card p-3 text-xs text-left">
-        <span className="block whitespace-pre-line text-ink">{s.lastNote.body}</span>
-        <span className="block mt-1 text-ink-soft">{s.lastNote.author}</span>
-      </span>
-    </span>
-  );
-}
-
-export function ContractEnds({ s }: { s: StudentRow }) {
-  if (['left', 'refunded'].includes(s.status)) {
-    return <span className="text-xs font-bold text-ink-soft uppercase">{s.status === 'refunded' ? 'Refunded' : s.leave_date ? `Left ${monthYear(s.leave_date)}` : 'Left'}</span>;
+export function ContractEnds({ s, rules }: { s: StudentRow; rules: Rules }) {
+  if (isFormer(s)) {
+    return <span className="text-xs font-bold text-ink-soft whitespace-nowrap">{s.status === 'refunded' ? 'Refunded' : 'Left'}{s.leave_date && ` ${monthYear(s.leave_date)}`}</span>;
   }
-  if (s.contractDays === null) return <span className="text-ink-soft">–</span>;
-  const d = s.contractDays;
-  return <span className={`font-bold tnum ${d < 0 ? 'text-bad' : d <= 30 ? 'text-brand' : ''}`}>{d < 0 ? `ended ${-d} d ago` : `${d} d`}</span>;
+  return <Contract days={s.contractDays} limit={rules.contract_red_days} />;
 }

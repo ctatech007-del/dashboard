@@ -6,6 +6,7 @@ import { supabase, teamClient } from '@/lib/supabase';
 import { istToCron, parseCsv, parseDay, parseMonth } from '@/lib/format';
 import { callFunction } from '@/lib/functions';
 import { REWARD_STEPS } from '@/lib/stamps';
+import { CHANNELS } from '@/lib/attention';
 
 export type FormState = { error?: string; message?: string } | undefined;
 
@@ -116,10 +117,12 @@ export async function addNote(_: FormState, form: FormData): Promise<FormState> 
   const { db, user } = await teamClient();
   const body = String(form.get('body') ?? '').trim();
   const contact_date = String(form.get('contact_date') ?? '') || todayIst();
+  const channel = String(form.get('channel') ?? '') || null;
   if (!body) return { error: 'Write something first.' };
   if (!isDate(contact_date) || contact_date > todayIst()) return { error: 'Pick the date of the contact (today or earlier).' };
+  if (channel && !(CHANNELS as readonly string[]).includes(channel)) return { error: 'Pick the channel.' };
   const { error } = await db.from('student_notes').insert({
-    student_id: String(form.get('student_id')), body, contact_date, author: user.email,
+    student_id: String(form.get('student_id')), body, channel, contact_date, author: user.email,
   });
   if (error) return { error: error.message };
   revalidatePath(`/students/${form.get('student_id')}`);
@@ -237,6 +240,15 @@ export async function updateRoster(changes: { id: string; field: RosterField; va
   return { message: 'Saved.' };
 }
 
+/** Removes a student and everything stored about them. Can't be undone; the Roster asks first. */
+export async function deleteStudent(id: string): Promise<FormState> {
+  const { db } = await teamClient();
+  const { error } = await db.rpc('delete_student', { p_student: id });
+  if (error) return { error: error.message };
+  revalidatePath('/', 'layout');
+  return { message: 'Deleted.' };
+}
+
 export async function uploadCsv(_: FormState, form: FormData): Promise<FormState> {
   const { db } = await teamClient();
   const file = form.get('file');
@@ -339,28 +351,4 @@ export async function markRewardSent(form: FormData) {
   }).eq('student_id', student_id).eq('step', step);
   if (error) console.error('markRewardSent', error.message);
   revalidatePath('/rewards');
-}
-
-// ───────────── handle changes reported on the Hub ─────────────
-export async function resolveRename(form: FormData) {
-  const { db, user } = await teamClient();
-  const id = String(form.get('id'));
-  const approve = form.get('decision') === 'approve';
-  const { data: r } = await db.from('rename_requests')
-    .select('id, student_id, new_handle, status, students(ig_handle)').eq('id', id).single();
-  if (!r || !['needs_review', 'checking'].includes(r.status)) return;
-  if (approve) {
-    const old = (r.students as unknown as { ig_handle: string }).ig_handle;
-    const { error } = await db.from('students')
-      // The team approved it, even if it's a different Instagram account: the next scrape takes the new ID.
-      .update({ ig_handle: r.new_handle, ig_user_id: null, updated_at: new Date().toISOString() }).eq('id', r.student_id);
-    if (error) return;
-    await db.from('handle_history').insert({
-      student_id: r.student_id, old_handle: old, new_handle: r.new_handle, detected_by: 'team',
-    });
-  }
-  await db.from('rename_requests').update({
-    status: approve ? 'approved' : 'rejected', resolved_at: new Date().toISOString(), resolved_by: user.email,
-  }).eq('id', id);
-  revalidatePath('/troubleshooting');
 }

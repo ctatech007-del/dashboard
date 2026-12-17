@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { updateRoster, type RosterField } from '@/app/actions';
+import { deleteStudent, updateRoster, type RosterField } from '@/app/actions';
 import { dmy, monthLabel, STATUS_LABEL } from '@/lib/format';
 
 export interface RosterStudent {
@@ -70,6 +70,7 @@ export function RosterGrid({ students, initialQuery = '', initialFilter = 'activ
   const [fill, setFill] = useState<{ from: Cell; to: string } | null>(null);
   const [msg, setMsg] = useState<{ error?: string; message?: string } | null>(null);
   const [pending, start] = useTransition();
+  const [doomed, setDoomed] = useState<RosterStudent | null>(null);   // asked to delete, not confirmed yet
   const tableRef = useRef<HTMLTableElement>(null);
 
   const list = useMemo(() => {
@@ -94,6 +95,13 @@ export function RosterGrid({ students, initialQuery = '', initialFilter = 'activ
       if (res?.error) setRows(before);
     });
   };
+
+  const remove = (s: RosterStudent) => start(async () => {
+    const res = await deleteStudent(s.id);
+    setDoomed(null);
+    setMsg(res?.error ? res : { message: `Deleted @${s.ig_handle}.` });
+    if (!res?.error) setRows((rs) => rs.filter((x) => x.id !== s.id));
+  });
 
   const commit = (moveDown = false) => {
     if (!edit) return;
@@ -173,9 +181,9 @@ export function RosterGrid({ students, initialQuery = '', initialFilter = 'activ
           ?? 'Double-click a cell to change it (Enter saves, Esc cancels). Drag the corner of a selected cell to copy it to other rows.'}
       </p>
       <div className="card overflow-x-auto">
-        <table ref={tableRef} tabIndex={0} onKeyDown={onKey} className={`table table-fixed min-w-[900px] select-none outline-none ${fill ? 'cursor-ns-resize' : ''}`}>
+        <table ref={tableRef} tabIndex={0} onKeyDown={onKey} className={`table table-fixed min-w-[960px] select-none outline-none ${fill ? 'cursor-ns-resize' : ''}`}>
           <thead>
-            <tr>{COLS.map((c) => <th key={c.key} className={`${c.w} !whitespace-normal`}>{c.label}</th>)}</tr>
+            <tr>{COLS.map((c) => <th key={c.key} className={`${c.w} !whitespace-normal`}>{c.label}</th>)}<th className="w-[7%]"><span className="sr-only">Delete</span></th></tr>
           </thead>
           <tbody>
             {list.map((s) => (
@@ -227,12 +235,32 @@ export function RosterGrid({ students, initialQuery = '', initialFilter = 'activ
                     </td>
                   );
                 })}
+                <td className="!py-1.5 text-right">
+                  <button type="button" onClick={() => setDoomed(s)} aria-label={`Delete ${s.name}`}
+                    className="text-xs font-bold text-ink-soft hover:text-bad">Delete</button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         {!list.length && <p className="p-6 text-center text-ink-soft text-sm">No students match.</p>}
       </div>
+      {doomed && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/50 p-4" onKeyDown={(e) => { if (e.key === 'Escape') setDoomed(null); }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="delete-title" className="card p-6 max-w-md">
+            <h3 id="delete-title" className="display text-2xl">Delete {doomed.name} for good?</h3>
+            <p className="text-sm mt-3">
+              This removes @{doomed.ig_handle} with all posts, follower numbers, stamps, rewards and notes, here and on the Hub.
+              It can’t be undone.
+            </p>
+            <p className="text-sm text-ink-soft mt-2">To keep their numbers, set the status to Former, Refund or Removed instead.</p>
+            <div className="flex justify-end gap-2 mt-5">
+              <button type="button" autoFocus onClick={() => setDoomed(null)} className="btn btn-quiet">Cancel</button>
+              <button type="button" disabled={pending} onClick={() => remove(doomed)} className="btn !bg-bad">{pending ? 'Deleting…' : 'Delete for good'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

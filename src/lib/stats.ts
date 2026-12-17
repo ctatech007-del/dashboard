@@ -2,7 +2,8 @@ import 'server-only';
 // Data for the Student Stats pages. Month numbers come from month_rows() in the database (or the
 // frozen month_stats once a month is closed), so every page counts the same way.
 import type { supabase } from '@/lib/supabase';
-import { addDays, daysBetween, istToday, monthEnd, monthList, monthStart, monthWindow } from '@/lib/period';
+import { addDays, daysBetween, FIRST_MONTH, istToday, monthEnd, monthList, monthStart, monthWindow } from '@/lib/period';
+import type { HealthRow } from '@/lib/attention';
 
 type DB = Awaited<ReturnType<typeof supabase>>;
 
@@ -26,6 +27,7 @@ export interface MonthRow {
 
 /** One row per student for month `m` up to `upto`; frozen months read their stored numbers. */
 export async function monthRows(db: DB, m: string, upto: string): Promise<MonthRow[]> {
+  if (m < FIRST_MONTH) return [];   // nothing to compare the first month with
   if (upto === monthEnd(m)) {
     const { data: frozen } = await db.from('community_months').select('month').eq('month', m).maybeSingle();
     if (frozen) {
@@ -38,12 +40,10 @@ export async function monthRows(db: DB, m: string, upto: string): Promise<MonthR
   return (data ?? []) as MonthRow[];
 }
 
-/** Months the team can pick: from the first scrape to now, newest first. */
-export async function availableMonths(db: DB) {
+/** Months the team can pick, newest first. */
+export function availableMonths() {
   const today = istToday();
-  const { data } = await db.from('scrape_runs').select('started_at').order('started_at').limit(1).maybeSingle();
-  const first = data?.started_at ? data.started_at.slice(0, 10) : today;
-  return { today, months: monthList(first, today) };
+  return { today, months: monthList(FIRST_MONTH, today) };
 }
 
 /** The month from ?month=YYYY-MM, or the current one. */
@@ -51,6 +51,12 @@ export function pickMonth(param: string | undefined, months: string[], today: st
   const wanted = param && /^\d{4}-\d{2}$/.test(param) ? `${param}-01` : monthStart(today);
   return monthWindow(months.includes(wanted) ? wanted : months[0], today);
 }
+
+/** The students averages and ranges are about: in the community, and their profile can be read right now
+ *  (private and not-found ones are left out until a scrape works again). In a finished month: those we
+ *  have follower numbers for. */
+export const measured = (rows: MonthRow[], students: Map<string, StudentRow>, current: boolean) =>
+  rows.filter((r) => r.in_community && (current ? students.get(r.student_id)?.lastOutcome === 'ok' : r.follower_growth !== null));
 
 /** Joined (intake this month) and left (leave date in the window) counts. */
 export async function joinedLeft(db: DB, m: string, upto: string) {
@@ -74,12 +80,10 @@ export interface StudentRow {
   email: string | null;
   heartbeatLinked: boolean;          // matched to a Heartbeat member
   lastSeen: string | null;           // latest Heartbeat login
-  lastSeenDays: number | null;
-  lastPost: string | null;           // ISO
-  noPostDays: number | null;         // days since the last counted post (or since joining)
+  health: HealthRow | null;          // days without a login or post, and the colour (active students only)
   contractDays: number | null;       // days until the contract ends
   lastOutcome: string | null;
-  lastNote: { body: string; created_at: string; author: string } | null;
+  lastNote: { body: string; contact_date: string; author: string } | null;
 }
 
 /** Everyone on the roster except removed, with this month's numbers. */
@@ -87,17 +91,18 @@ export async function studentRows(db: DB): Promise<StudentRow[]> {
   const today = istToday();
   const m = monthStart(today);
   const since30 = addDays(today, -30);
-  const [{ data: students }, rows, snaps, notes, recent] = await Promise.all([
+  const [{ data: students }, rows, snaps, notes, recent, { data: health }] = await Promise.all([
     db.from('leaderboard')
-      .select('id, name, ig_handle, status, start_date, last_post_at, last_outcome')
+      .select('id, name, ig_handle, status, start_date, last_outcome')
       .neq('status', 'removed'),
     monthRows(db, m, today),
     allRows((a, b) => db.from('follower_snapshots').select('student_id, day, followers')
       .gte('day', addDays(today, -40)).order('day', { ascending: false }).order('student_id').range(a, b)),
-    allRows((a, b) => db.from('student_notes').select('student_id, body, created_at, author')
-      .order('created_at', { ascending: false }).order('id').range(a, b)),
+    allRows((a, b) => db.from('student_notes').select('student_id, body, contact_date, author')
+      .order('contact_date', { ascending: false }).order('id', { ascending: false }).range(a, b)),
     allRows((a, b) => db.from('counted_posts').select('student_id, posted_at')
       .gte('posted_at', `${since30}T00:00:00+05:30`).order('id').range(a, b)),
+    db.rpc('student_health'),
   ]);
   const { data: extra } = await db.from('students')
     .select('id, intake_month, leave_date, contract_months, contract_end, heartbeat_url, email, heartbeat_user_id, heartbeat_last_login')
@@ -119,13 +124,11 @@ export async function studentRows(db: DB): Promise<StudentRow[]> {
   const lastNote = new Map<string, StudentRow['lastNote']>();
   for (const n of notes ?? []) if (!lastNote.has(n.student_id)) lastNote.set(n.student_id, n);
   const more = new Map((extra ?? []).map((e) => [e.id, e]));
+  const healthBy = new Map(((health ?? []) as HealthRow[]).map((h) => [h.student_id, h]));
 
   return (students ?? []).map((s) => {
     const r = byMonth.get(s.id);
     const e = more.get(s.id);
-    const since = s.last_post_at
-      ? new Date(s.last_post_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-      : s.start_date;
     return {
       ...s, ...e,
       intake_month: e?.intake_month ?? null, leave_date: e?.leave_date ?? null,
@@ -143,10 +146,7 @@ export async function studentRows(db: DB): Promise<StudentRow[]> {
       email: e?.email ?? null,
       heartbeatLinked: !!e?.heartbeat_user_id,
       lastSeen: e?.heartbeat_last_login ?? null,
-      lastSeenDays: e?.heartbeat_last_login
-        ? daysBetween(new Date(e.heartbeat_last_login).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), today) : null,
-      lastPost: s.last_post_at,
-      noPostDays: since <= today ? daysBetween(since, today) : null,
+      health: healthBy.get(s.id) ?? null,
       contractDays: e?.contract_end ? daysBetween(today, e.contract_end) : null,
       lastOutcome: s.last_outcome,
       lastNote: lastNote.get(s.id) ?? null,
@@ -163,7 +163,7 @@ export async function loginDays(db: DB, from: string, to: string) {
   return out;
 }
 
-/** Time of the last finished full scrape, for "Updated X ago". */
+/** Time of the last finished scrape of everyone, for "Updated X ago". Re-scraping one student doesn't count. */
 export async function lastUpdate(db: DB) {
   const { data } = await db.from('scrape_runs').select('finished_at').eq('status', 'done')
     .is('student_ids', null).order('finished_at', { ascending: false }).limit(1).maybeSingle();

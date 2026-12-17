@@ -1,11 +1,11 @@
 // Small SVG charts, drawn on the server. Single series, so no legend: the card title names it.
-// Bars are ≤24px with 4px rounded tops. As in the client's prototype, past months use a light tint
-// and the running month the full colour, with "(so far)" in its tooltip so it never reads as a
-// complete month. Every mark has a hover tooltip and every chart a table twin.
+// Bars are ≤24px with 4px rounded tops, all orange, each with its value. As in the client's demo the
+// running month is the bright one and past months are toned down; its tooltip says "(so far)".
+// Every mark has a hover tooltip and every chart a table twin.
 
 const W = 600;
 const PAD = { t: 18, r: 8, b: 26, l: 40 };
-const INK_SOFT = '#7b6a5a', RULE = '#e6d8c3', MARK = '#d9661a', SURFACE = '#fbf6ee';
+const INK_SOFT = '#7b6a5a', RULE = '#e6d8c3', MARK = '#d9661a', PAST = '#f2c3a0', SURFACE = '#fbf6ee';
 
 function niceTicks(min: number, max: number, count = 3) {
   const span = max - min || 1;
@@ -20,10 +20,10 @@ function niceTicks(min: number, max: number, count = 3) {
 
 export interface Column { label: string; value: number | null; partial?: boolean; tip?: string }
 
-export function ColumnChart({ data, format, height = 200, title, color = MARK, tint, labelAll = false }: {
+export function ColumnChart({ data, format, height = 200, title }: {
   data: Column[]; format: (v: number) => string; height?: number; title: string;
-  color?: string; tint?: string; labelAll?: boolean;
 }) {
+  const highlight = data.some((d) => d.partial);
   const vals = data.map((d) => d.value ?? 0);
   // Gridlines whose rounded label would repeat (0, 1, 1 on a small range) are dropped
   const ticks = niceTicks(Math.min(0, ...vals), Math.max(1, ...vals))
@@ -33,7 +33,6 @@ export function ColumnChart({ data, format, height = 200, title, color = MARK, t
   const y = (v: number) => PAD.t + ih - ((v - lo) / (hi - lo)) * ih;
   const band = iw / data.length;
   const bw = Math.min(24, band - 2);
-  const maxI = vals.indexOf(Math.max(...vals));
 
   return (
     <figure>
@@ -55,15 +54,14 @@ export function ColumnChart({ data, format, height = 200, title, color = MARK, t
           const path = neg
             ? `M${cx - bw / 2},${top} h${bw} v${h - r} q0,${r} ${-r},${r} h${-(bw - 2 * r)} q${-r},0 ${-r},${-r} z`
             : `M${cx - bw / 2},${top + h} v${-(h - r)} q0,${-r} ${r},${-r} h${bw - 2 * r} q${r},0 ${r},${r} v${h - r} z`;
-          const showValue = v !== null && (labelAll || d.partial || i === maxI || i === data.length - 1);
           return (
             <g key={d.label}>
               <title>{d.tip ?? `${d.label}: ${v === null ? 'no data' : format(v)}${d.partial ? ' (so far)' : ''}`}</title>
               <rect x={cx - band / 2} y={PAD.t} width={band} height={ih} fill="transparent" />
-              {v !== null && <path d={path} fill={neg ? (d.partial || !tint ? '#c8463b' : '#eab1aa') : tint && !d.partial ? tint : color} />}
-              {showValue && (
+              {v !== null && <path d={path} fill={highlight && !d.partial ? PAST : MARK} />}
+              {v !== null && (
                 <text x={cx} y={neg ? top + h + 13 : top - 5} textAnchor="middle" fontSize="11" fontWeight="700" fill="#2b2119" className="tnum">
-                  {format(v!)}
+                  {format(v)}
                 </text>
               )}
               <text x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill={INK_SOFT}>{d.label}</text>
@@ -72,9 +70,6 @@ export function ColumnChart({ data, format, height = 200, title, color = MARK, t
         })}
         <line x1={PAD.l} x2={W - PAD.r} y1={y(0)} y2={y(0)} stroke={INK_SOFT} strokeWidth="1" />
       </svg>
-      {data.some((d) => d.partial) && (
-        <figcaption className="text-xs text-ink-soft mt-1">The current month is so far, not complete.</figcaption>
-      )}
       <div className="sr-only"><table>
         <caption>{title}</caption>
         <tbody>{data.map((d) => <tr key={d.label}><th>{d.label}{d.partial ? ' (so far)' : ''}</th><td>{d.value === null ? '–' : format(d.value)}</td></tr>)}</tbody>

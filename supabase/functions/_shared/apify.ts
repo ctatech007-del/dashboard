@@ -105,13 +105,37 @@ export function normalizePost(p: RawPost, handle?: string): NormalizedPost | nul
  * from when it went on the feed: halfway between the last good check and now. Pinned posts (pinning
  * brings an old post to the top) and posts older than 60 days keep their date. `lastOk` = the student's
  * last good check, null on a first check or when the account was just switched (everything is history).
+ * Posts made in the hour before that check keep theirs: they may just not have shown yet.
  */
 export function onFeedDate(post: NormalizedPost, lastOk: string | null, now: Date): NormalizedPost {
   if (!lastOk || post.raw.isPinned) return post;
   const last = new Date(lastOk).getTime();
   const made = new Date(post.posted_at).getTime();
-  if (made >= last - 12 * 3600e3 || made < now.getTime() - 60 * 864e5) return post;
+  if (made >= last - 3600e3 || made < now.getTime() - 60 * 864e5) return post;
   return { ...post, posted_at: new Date((last + now.getTime()) / 2).toISOString() };
+}
+
+/** A post we already saved for the student, as far as dating new ones needs it. */
+export interface KnownPost { shortcode: string; posted_at: string; made: string | null; pinned: boolean }
+
+/**
+ * Gives every post that just went live its live date (onFeedDate). When a student deletes or archives
+ * posts, older ones we never saw move up into the latest 12: those are history and keep their own date.
+ * A post is new on the feed when an earlier check already showed older posts than it (so that check would
+ * have shown it too), or when Instagram's own post total went up by at least as many as we found.
+ * `rise` = the change in that total since the last good check, null when it isn't known.
+ */
+export function liveDates(
+  posts: NormalizedPost[], known: KnownPost[], lastOk: string | null, rise: number | null, now: Date,
+): NormalizedPost[] {
+  const seen = new Set(known.map((k) => k.shortcode));
+  const found = posts.filter((p) => !seen.has(p.shortcode)).length;
+  const oldest = Math.min(...known
+    .filter((k) => !k.pinned && k.made && Date.parse(k.made) === Date.parse(k.posted_at))
+    .map((k) => Date.parse(k.posted_at)));
+  const grew = rise !== null && rise >= found;
+  return posts.map((p) =>
+    !seen.has(p.shortcode) && (Date.parse(p.posted_at) > oldest || grew) ? onFeedDate(p, lastOk, now) : p);
 }
 
 /** Interpret one profile-scraper item. `since` = last successful check for that student. */

@@ -2,8 +2,8 @@ import Link from 'next/link';
 import { istToday } from '@/lib/period';
 import { teamClient } from '@/lib/supabase';
 import { callFunction } from '@/lib/functions';
-import { cronToIst, days, OUTCOME_LABEL, relative } from '@/lib/format';
-import { rerun, rerunStudent, resolveRename } from '@/app/actions';
+import { cronToIst, day, days, OUTCOME_LABEL, relative } from '@/lib/format';
+import { rerun, rerunStudent } from '@/app/actions';
 import { ActionForm, RerunButton } from '@/components/forms';
 import { PageTitle } from '@/components/ui';
 
@@ -49,9 +49,9 @@ export default async function Troubleshooting() {
   const loginAge = newest?.heartbeat_last_login ? Date.now() - Date.parse(newest.heartbeat_last_login) : null;
   // A Sheet sync that was skipped because no Sheet is set up isn't a failure
   const sheetFailed = (st: string | null) => !!st && st !== 'ok' && !st.startsWith('skipped');
-  const { data: renames } = await db.from('rename_requests')
-    .select('id, old_handle, new_handle, status, detail, created_at, student_id')
-    .in('status', ['needs_review', 'checking']).order('created_at', { ascending: false });
+  const { data: renames } = await db.from('handle_history')
+    .select('id, student_id, old_handle, new_handle, detected_by, changed_at, students(name)')
+    .order('changed_at', { ascending: false }).limit(100);
 
   const schedule = cronToIst(cfg?.scrape_cron ?? '');
   // Spend so far this month, projected to the month's end at the same daily rate (IST days)
@@ -116,7 +116,7 @@ export default async function Troubleshooting() {
       </PageTitle>
 
       <h2 className="display text-2xl mb-1">Profiles we couldn’t read ({problems?.length ?? 0})</h2>
-      <p className="text-sm text-ink-soft mb-3">These students’ numbers aren’t updating; we never repeat an old value instead.</p>
+      <p className="text-sm text-ink-soft mb-3">These students’ numbers aren’t updating; we never repeat an old value instead. Their posts are ignored in Needs attention, so nobody gets messaged by mistake.</p>
       {problems?.length ? (
         <ul className="grid md:grid-cols-2 gap-3 mb-10">
           {problems.map((f) => (
@@ -141,28 +141,28 @@ export default async function Troubleshooting() {
       ) : <p className="card p-4 mb-10 text-sm">✓ Every active student was read in the last scrape.</p>}
 
       {!!renames?.length && (
-        <>
-          <h2 className="display text-2xl mb-1">Handle changes from students ({renames.length})</h2>
-          <p className="text-sm text-ink-soft mb-3">Reported on the Hub. Same Instagram account → updated automatically; these need a look.</p>
-          <ul className="space-y-2 mb-10">
-            {renames.map((r) => (
-              <li key={r.id} className="card p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-sm">
-                  <Link href={`/students/${r.student_id}`} className="font-extrabold hover:underline">@{r.old_handle}</Link>
-                  {' → '}<a href={`https://instagram.com/${r.new_handle}`} target="_blank" rel="noreferrer" className="font-extrabold text-brand hover:underline">@{r.new_handle} ↗</a>
-                  <span className="block text-xs text-ink-soft">
-                    {r.status === 'checking' ? 'Still checking on Instagram…' : r.detail} · {relative(r.created_at)}
-                  </span>
-                </div>
-                <form action={resolveRename} className="flex gap-2">
-                  <input type="hidden" name="id" value={r.id} />
-                  <button name="decision" value="approve" className="btn !py-1.5 text-xs">Approve</button>
-                  <button name="decision" value="reject" className="btn btn-quiet !py-1.5 text-xs">Reject</button>
-                </form>
-              </li>
-            ))}
-          </ul>
-        </>
+        <section className="mb-10">
+          <h2 className="display text-2xl mb-1">Handle changes</h2>
+          <p className="text-sm text-ink-soft mb-3">
+            Changes from students on the Hub are taken over automatically. If one is wrong, set the handle back in the <Link href="/roster" className="underline">Roster</Link>.
+          </p>
+          <div className="card overflow-auto max-h-96">
+            <table className="table">
+              <thead><tr><th>Student</th><th>From</th><th>To</th><th>Changed by</th><th className="!text-right">When</th></tr></thead>
+              <tbody>
+                {renames.map((r) => (
+                  <tr key={r.id}>
+                    <td><Link href={`/students/${r.student_id}`} className="font-extrabold hover:underline">{(r.students as unknown as { name: string }).name}</Link></td>
+                    <td className="text-ink-soft">@{r.old_handle}</td>
+                    <td><a href={`https://instagram.com/${r.new_handle}`} target="_blank" rel="noreferrer" className="font-bold hover:underline">@{r.new_handle} <span className="text-brand">↗</span></a></td>
+                    <td className="text-ink-soft">{r.detected_by === 'student' ? 'Student, on the Hub' : 'Team'}</td>
+                    <td className="text-right text-ink-soft whitespace-nowrap">{day(r.changed_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {!!unlinked?.length && (

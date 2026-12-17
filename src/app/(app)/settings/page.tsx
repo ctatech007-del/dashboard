@@ -1,8 +1,8 @@
-import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
 import { saveSettings } from '@/app/actions';
 import { ActionForm } from '@/components/forms';
 import { cronToIst } from '@/lib/format';
+import { SettingsTabs } from '@/components/settings-tabs';
 import { RewardMessages } from '@/components/reward-messages';
 import type { RewardMsg } from '@/lib/rewards';
 
@@ -16,7 +16,7 @@ export default async function Settings() {
 
   return (
     <>
-      <h1 className="display text-4xl mb-6">Settings</h1>
+      <SettingsTabs on="general" />
       <section className="card p-5 max-w-3xl">
         <ActionForm action={saveSettings} submit="Save settings">
           <div className="space-y-5">
@@ -28,6 +28,11 @@ export default async function Settings() {
               </span>
               <input name="sheet_id" defaultValue={cfg?.sheet_id ?? ''} placeholder="https://docs.google.com/spreadsheets/d/…" className="field" />
             </label>
+            {cfg?.sheet_id && (
+              <p className="text-sm !mt-2">
+                <a href={`https://docs.google.com/spreadsheets/d/${cfg.sheet_id}`} target="_blank" rel="noreferrer" className="font-bold text-brand hover:underline">Open the Sheet ↗</a>
+              </p>
+            )}
             <label className="block text-sm">
               <span className="block font-semibold">Alert emails</span>
               <span className="block text-ink-soft mb-2">
@@ -51,7 +56,6 @@ export default async function Settings() {
         Team members are invited from the Supabase dashboard (Authentication → Users → Invite). They get an
         email to set their own password; anyone can reset theirs from “Forgot password?” on the sign-in page.
       </p>
-      <p className="mt-3"><Link href="/settings/rules" className="text-sm font-bold text-brand">Needs attention rules →</Link></p>
     </>
   );
 }

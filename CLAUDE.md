@@ -18,11 +18,14 @@ intake month's batch); statuses Active / Former (`left`) / Refund (`refunded`) /
 messages are per step in `reward_messages` (default text in `settings.reward_message`), and
 `rewards.held_reason` records why a reward wasn't sent automatically (shown on the Rewards page).
 
-**Follow-ups, 6 Dec 2026** (Julian's Loom + demo, screens in docs/demo-2026-12): Needs attention and
-Renewals are task workflows. `tasks` (check-ins and renewals) and `task_events` (every step = History);
-`sync_tasks()` opens and moves tasks by the rules in `settings` (Settings → Needs attention rules) and runs
-hourly (pg_cron `cta-sync-tasks`) and when either page opens; `student_health()` gives Red/Yellow/Green.
-Contacts logged in the panels go into `student_notes` with a channel.
+**Last changes, 16 Dec 2026** (Julian's final list: docs/feedback-2026-12-16.md, which holds all Needs attention
+rules). Needs attention is a case inbox: every current student has at most one case with one of nine statuses, in
+five tabs. `tasks` holds the case, `task_events` every step (History, undo). `sync_tasks()` opens and moves cases by
+the limits in `settings` (Settings → Needs attention), hourly (pg_cron `cta-sync-tasks`) and when the page opens;
+`move_case()` / `undo_move()` are the only way to move one by hand and check the allowed moves; `student_health()`
+gives Red/Yellow/Green and `attention_cases()` the list. Labels and sorting: src/lib/attention.ts. The post limit is
+ignored while a profile can't be read. Renewals is gone. Averages and ranges only count students we can read.
+November 2026 has no data and can't be picked anywhere (`FIRST_MONTH` in src/lib/period.ts).
 
 ## Agreed scope (₹45K build — do NOT expand without a change request)
 
@@ -36,6 +39,9 @@ Contacts logged in the panels go into `student_notes` with a channel.
 - Student master data: join date (`start_date`), `intake_month` (kickoff month, rounds the join
   date to the nearest 1st, editable), Heartbeat link, contract length/end, leave date.
 - Count **feed posts only** (images, carousels, reels on the grid). Stories are never tracked.
+  Trial Reels never count until they're on the feed; then they count from the **day they went live**
+  (`liveDates` in `_shared/apify.ts`), with all the views Instagram shows. Only the profile and overflow
+  passes add posts; the views pass reads known Reels by link (`live_reels()`) and never inserts.
   A carousel = 1 post. Posts counted from the student's `start_date`.
 - Per student: posts this week, running total since start, streak, milestones, batch rank.
 - **Streak** = consecutive weeks (Mon–Sun, IST) with ≥ `settings.streak_threshold` posts.
@@ -94,4 +100,7 @@ migration in embedded Postgres (PGlite) and checks every rule above, plus the Ap
 
 - All week and date boundaries use **Asia/Kolkata**.
 - Students have a fixed UUID; the Instagram handle is a mutable attribute.
-- Never hard-delete students or posts from the UI: `status = 'removed'`.
+- Never hard-delete posts. Students get a status instead; the one exception is the Roster's Delete button
+  (`delete_student()`, asked for by the client on 16 Dec 2026), which removes a student and all their data for good.
+- Handle changes from the Hub need no approval, even to a different account: `rename-verify` only checks that the
+  account exists and nobody else has it. Troubleshooting lists every change (`handle_history`).

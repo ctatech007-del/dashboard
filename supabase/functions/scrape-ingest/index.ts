@@ -1,18 +1,23 @@
 // Apify webhook target, in up to three passes per run:
 //   phase=profiles → ingest profiles; start the overflow pass if anyone posted more than 12 posts
 //   phase=overflow → ingest extra posts
-//   phase=views    → ingest Reel play counts (the profile scraper no longer returns views)
+//   phase=views    → ingest Reel play counts (the profile scraper no longer returns views). Reads the
+//                    Reels we already count by their own link; it never adds posts.
 // The last pass ends in finalize(): metrics, daily rollup, Google Sheet sync.
 import { FUNCTION_SECRET, authorized, datasetItems, db, errorText, fnUrl, json, startActor } from '../_shared/env.ts';
 import { alert } from '../_shared/alert.ts';
 import {
-  cleanHandle, missingHandles, missingOutcome, normalizePost, onFeedDate, parseProfile,
-  type NormalizedPost, type Outcome, type RawPost, type RawProfile,
+  cleanHandle, missingHandles, missingOutcome, liveDates, normalizePost, parseProfile,
+  type KnownPost, type NormalizedPost, type Outcome, type RawPost, type RawProfile,
 } from '../_shared/apify.ts';
+
+// Supabase's runtime: keeps the function alive for work that goes on after the answer.
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const POST_ACTOR = 'apify~instagram-post-scraper';
 const REEL_ACTOR = 'apify~instagram-reel-scraper';
-const VIEW_DAYS = 8;   // views are read daily until they're final on day 7
+// Why a Trial Reel saved on 16 Dec 2026 doesn't count; it counts again once it's on the feed.
+const NOT_ON_FEED = 'Trial Reel, not on the feed';
 
 interface Student {
   id: string; ig_handle: string; ig_user_id: string | null; start_date: string;
@@ -29,28 +34,35 @@ Deno.serve(async (req) => {
   const resource = event?.resource;
   const succeeded = event?.eventType === 'ACTOR.RUN.SUCCEEDED' && resource?.defaultDatasetId;
 
+  // A run that already finished is left alone: Apify sends a webhook again when an answer took too long.
+  const { data: run } = await db.from('scrape_runs').select('status').eq('id', runId).single();
+  if (run?.status === 'done') return json({ run: runId, skipped: 'already finished' });
+
+  // Answer right away and do the work after, so Apify doesn't send the same data twice.
+  EdgeRuntime.waitUntil(work(runId, phase, succeeded ? resource : null, url.searchParams.get('warning')));
+  return json({ run: runId, phase }, 202);
+});
+
+async function work(runId: string, phase: string, resource: { defaultDatasetId: string } | null, earlier: string | null) {
   try {
-    if (phase === 'profiles') return json(await ingestProfiles(runId, succeeded ? resource : null));
-    if (phase === 'overflow') {
-      if (succeeded) await ingestOverflow(runId, resource.defaultDatasetId);
-      const warning = succeeded ? null : 'Overflow scrape failed; counts may be short';
-      return json(await startViews(runId, warning) ?? await finalize(runId, warning));
+    if (phase === 'profiles') {
+      await ingestProfiles(runId, resource);
+    } else if (phase === 'overflow') {
+      if (resource) await ingestOverflow(runId, resource.defaultDatasetId);
+      const warning = resource ? null : 'Overflow scrape failed; counts may be short';
+      if (!await startViews(runId, warning)) await finalize(runId, warning);
+    } else if (phase === 'views') {
+      const complete = resource && await ingestViews(runId, resource.defaultDatasetId);
+      await finalize(runId, earlier
+        ?? (complete ? null : 'Reel views could not be read today; Most Viral uses yesterday’s counts'));
     }
-    if (phase === 'views') {
-      if (succeeded) await ingestOverflow(runId, resource.defaultDatasetId);
-      const warning = url.searchParams.get('warning')
-        ?? (succeeded ? null : 'Reel views could not be read today; Most Viral uses yesterday’s counts');
-      return json(await finalize(runId, warning));
-    }
-    return json({ error: 'bad phase' }, 400);
   } catch (e) {
     await db.from('scrape_runs').update({
       status: 'failed', error: errorText(e), finished_at: new Date().toISOString(),
     }).eq('id', runId);
     await alert('Scrape failed', `A scrape stopped part-way, so some numbers may be out of date.\n\n${errorText(e)}`);
-    return json({ error: errorText(e) }, 500);
   }
-});
+}
 
 /** The run's students: everyone active, or just the ones a single-student re-scrape asked for. */
 async function activeStudents(runId: string): Promise<Student[]> {
@@ -84,6 +96,7 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
   const byHandle = new Map(students.map((s) => [cleanHandle(s.ig_handle), s]));
 
   const items = await datasetItems<RawProfile>(resource.defaultDatasetId);
+  const saved = await savedPosts(students.map((s) => s.id));
   const results: ResultRow[] = [];
   const snapshots: Record<string, unknown>[] = [];
   const overflow: Student[] = [];
@@ -108,15 +121,20 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
     // Not when the account was just taken over: its older posts are history, not new.
     const now = new Date();
     const feedCheck = student.ig_user_id ? lastOk.get(student.id) ?? null : null;
-    parsed.posts = parsed.posts.map((p) => onFeedDate(p, feedCheck, now));
 
     let added = 0;
     if (parsed.outcome === 'ok') {
+      const had = saved[student.id];
+      const rise = parsed.postsCount !== null && had.posts_count !== null ? parsed.postsCount - had.posts_count : null;
+      const known = had.posts.filter((p) => p.excluded_reason !== NOT_ON_FEED);
+      parsed.posts = liveDates(parsed.posts, known, feedCheck, rise, now);
+      added += await trialsNowLive(parsed.posts,
+        new Map(had.posts.filter((p) => p.excluded_reason === NOT_ON_FEED).map((p) => [p.shortcode, p.id])));
       if (parsed.followers !== null) {
         snapshots.push({ student_id: student.id, day: today(), followers: parsed.followers,
           following: parsed.following, posts_count: parsed.postsCount, run_id: runId });
       }
-      added = await savePosts(student.id, parsed.posts, runId);
+      added += await savePosts(student.id, parsed.posts, runId);
       if (parsed.mayOverflow) overflow.push(student);
     }
     results.push({ student_id: student.id, outcome: parsed.outcome, detail: parsed.detail,
@@ -150,24 +168,68 @@ async function ingestProfiles(runId: string, resource: { defaultDatasetId: strin
   return await startViews(runId, null) ?? finalize(runId, null);
 }
 
-/**
- * Reel play counts for the last VIEW_DAYS days, for everyone in this run. Returns null (go straight
- * to finalize) when nobody is left to check. Trial Reels are skipped: they don't count.
- */
-async function startViews(runId: string, warning: string | null) {
-  const students = await activeStudents(runId);
-  if (!students.length) return null;
-  const since = new Date(Date.now() - VIEW_DAYS * 864e5).toISOString().slice(0, 10);
-  await startActor(REEL_ACTOR, {
-    username: students.map((s) => s.ig_handle),
-    onlyPostsNewerThan: since,
-    resultsLimit: 30,
-    skipTrialReels: true,
-  }, fnUrl('scrape-ingest', { run: runId, phase: 'views', ...(warning ? { warning } : {}) }));
-  return { run: runId, views: students.length };
+interface Saved {
+  posts: (KnownPost & { id: number; excluded_reason: string | null })[]; posts_count: number | null;
 }
 
-/** Extra posts (overflow pass) or Reels with today's play counts (views pass). */
+/** What we already have, per student: their posts and Instagram's post total at the last good check. */
+async function savedPosts(ids: string[]): Promise<Record<string, Saved>> {
+  const { data, error } = await db.rpc('saved_posts', { ids });
+  if (error) throw error;
+  return data;
+}
+
+/** A saved Trial Reel that is on the feed now counts from its live date, and its views are read afresh. */
+async function trialsNowLive(posts: NormalizedPost[], trials: Map<string, number>) {
+  let n = 0;
+  for (const p of posts) {
+    const id = trials.get(p.shortcode);
+    if (!id) continue;
+    const { error } = await db.from('posts').update({
+      posted_at: p.posted_at, raw: p.raw, is_collab: p.is_collab, excluded: false, excluded_reason: null,
+      views: null, final_views: null, views_final_at: null,
+    }).eq('id', id);
+    if (error) throw error;
+    n++;
+  }
+  return n;
+}
+
+/** The live Reels whose views aren't final yet, for everyone in this run. */
+async function liveReels(runId: string) {
+  const { data: run } = await db.from('scrape_runs').select('student_ids').eq('id', runId).single();
+  const { data, error } = await db.rpc('live_reels', { ids: run?.student_ids?.length ? run.student_ids : null });
+  if (error) throw error;
+  return data as { student_id: string; shortcode: string; url: string }[];
+}
+
+/** Starts reading today's play counts, one link per live Reel. Returns null (go straight to finalize) when there are none. */
+async function startViews(runId: string, warning: string | null) {
+  const links = [...new Set((await liveReels(runId)).map((r) => r.url))];
+  if (!links.length) return null;
+  await startActor(REEL_ACTOR, { username: links },
+    fnUrl('scrape-ingest', { run: runId, phase: 'views', ...(warning ? { warning } : {}) }));
+  return { run: runId, views: links.length };
+}
+
+/** Saves today's play counts for Reels we already count. False when most of them didn't come back. */
+async function ingestViews(runId: string, datasetId: string) {
+  const reels = await liveReels(runId);
+  const views = new Map<string, number>();
+  for (const item of await datasetItems<RawPost>(datasetId)) {
+    const post = normalizePost(item);
+    if (post && post.views !== null) views.set(post.shortcode, post.views);
+  }
+  const items = reels.filter((r) => views.has(r.shortcode))
+    .map((r) => ({ student_id: r.student_id, shortcode: r.shortcode, views: views.get(r.shortcode) }));
+  if (items.length) {
+    const { error } = await db.rpc('record_views', { d: today(), items });
+    if (error) throw error;
+  }
+  return items.length >= reels.length / 2;
+}
+
+/** Extra feed posts of students who posted more than the profile scraper returns. */
 async function ingestOverflow(runId: string, datasetId: string) {
   const students = await activeStudents(runId);
   const byHandle = new Map(students.map((s) => [cleanHandle(s.ig_handle), s]));

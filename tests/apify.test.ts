@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  cleanHandle, missingHandles, missingOutcome, normalizePost, onFeedDate, parseProfile, postType,
+  cleanHandle, missingHandles, missingOutcome, liveDates, normalizePost, onFeedDate, parseProfile, postType,
 } from '../supabase/functions/_shared/apify.ts';
 
 test('cleanHandle strips urls, @ and case', () => {
@@ -78,10 +78,40 @@ test('a Trial Reel shared to the feed later counts from the day it appeared, not
   const now = new Date('2026-12-05T00:31:00Z');   // 5 Dec 06:01 IST: the check that found it
   // Made 29 Nov, on the feed between those checks: halfway, 4 Dec 18:01 IST
   assert.equal(onFeedDate(reel('2026-11-29T08:32:20Z'), lastOk, now).posted_at, '2026-12-04T12:31:30.000Z');
+  // Made the evening before that check, which didn't show it: live the next day, not that evening
+  assert.equal(onFeedDate(reel('2026-12-03T14:30:00Z'), lastOk, now).posted_at, '2026-12-04T12:31:30.000Z');
   // Posted just before the last check (Instagram was slow to show it): keeps its own date
   assert.equal(onFeedDate(reel('2026-12-04T00:20:00Z'), lastOk, now).posted_at, '2026-12-04T00:20:00.000Z');
   // A first check, a just-switched account (no lastOk), a pinned post, or one older than 60 days: history
   assert.equal(onFeedDate(reel('2026-11-29T08:32:20Z'), null, now).posted_at, '2026-11-29T08:32:20.000Z');
   assert.equal(onFeedDate(reel('2026-11-29T08:32:20Z', true), lastOk, now).posted_at, '2026-11-29T08:32:20.000Z');
   assert.equal(onFeedDate(reel('2026-09-01T08:00:00Z'), lastOk, now).posted_at, '2026-09-01T08:00:00.000Z');
+});
+
+test('only posts that just went live get a live date; old ones that move up after a delete keep theirs', () => {
+  const post = (shortCode: string, timestamp: string) => normalizePost({ shortCode, type: 'Video', timestamp })!;
+  const known = (shortcode: string, made: string, pinned = false) => ({ shortcode, posted_at: made, made, pinned });
+  const lastOk = '2026-12-05T00:30:00Z';          // 5 Dec 06:00 IST
+  const now = new Date('2026-12-06T00:30:00Z');   // 6 Dec 06:00 IST
+  const day = (p: { posted_at: string }) =>
+    new Date(p.posted_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const seen = [known('a', '2026-11-20T10:00:00Z'), known('b', '2026-12-01T10:00:00Z')];
+  const dates = (p: ReturnType<typeof post>, k: ReturnType<typeof known>[], rise: number | null) =>
+    day(liveDates([p], k, lastOk, rise, now)[0]);
+
+  // Trial Reel of 25 Nov, live on the 5th, found on the 6th: dated the 5th, also when a delete hides the rise
+  const trial = post('t', '2026-11-25T10:00:00Z');
+  assert.equal(dates(trial, seen, 1), '2026-12-05');
+  assert.equal(dates(trial, seen, -3), '2026-12-05');
+  // Older than anything we saw: live only when Instagram's total went up; else it moved up after a delete
+  const old = post('o', '2026-11-10T10:00:00Z');
+  assert.equal(dates(old, seen, 1), '2026-12-05');
+  assert.equal(dates(old, seen, 0), '2026-11-10');
+  assert.equal(dates(old, seen, null), '2026-11-10');
+  // A pinned post, or a Trial Reel already dated by its live day, doesn't say how far back we could see
+  assert.equal(dates(old, [...seen, known('p', '2026-01-01T10:00:00Z', true),
+    { shortcode: 'l', posted_at: '2026-12-03T12:00:00Z', made: '2026-11-01T10:00:00Z', pinned: false }], 0), '2026-11-10');
+  // A normal post, and one we already have, keep their date
+  assert.equal(liveDates([post('n', '2026-12-05T14:00:00Z')], seen, lastOk, 1, now)[0].posted_at, '2026-12-05T14:00:00.000Z');
+  assert.equal(dates(post('a', '2026-11-20T10:00:00Z'), seen, 5), '2026-11-20');
 });

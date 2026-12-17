@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { teamClient } from '@/lib/supabase';
-import { availableMonths, joinedLeft, loginDays, monthRows, pickMonth, studentRows } from '@/lib/stats';
-import { average, buckets, monthLabel, pctChange, rank } from '@/lib/period';
-import { dueCounts } from '@/lib/followups-data';
+import { availableMonths, joinedLeft, loginDays, measured, monthRows, pickMonth, studentRows } from '@/lib/stats';
+import { average, buckets, lastSixMonths, monthLabel, monthWindow, pctChange, rank } from '@/lib/period';
+import { dueCounts } from '@/lib/attention-data';
 import { ColumnChart } from '@/components/charts';
 import { MonthPicker } from '@/components/month-picker';
 import { compact, Delta, Kpi, monthOption, PageTitle, RankDot, Section, signed } from '@/components/ui';
@@ -14,20 +14,20 @@ const GROWTH_RANGE: [number, string][] = [
 
 export default async function Overview({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const { db } = await teamClient();
-  const { today, months } = await availableMonths(db);
+  const { today, months } = availableMonths();
   const win = pickMonth((await searchParams).month, months, today);
   const vsLabel = win.current
     ? new Date(`${win.prevUpto}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'short', day: 'numeric' })
     : monthLabel(win.prev, { short: true });
 
-  const chartMonths = months.slice(0, 12).reverse();
+  const chartMonths = lastSixMonths(today);
   const [rows, prevRows, jl, students, history, logins, prevLogins] = await Promise.all([
     monthRows(db, win.m, win.upto),
     monthRows(db, win.prev, win.prevUpto),
     joinedLeft(db, win.m, win.upto),
     studentRows(db),
     Promise.all(chartMonths.map(async (m) => {
-      const w = pickMonth(m.slice(0, 7), months, today);
+      const w = monthWindow(m, today);
       return { m, current: w.current, rows: await monthRows(db, w.m, w.upto) };
     })),
     loginDays(db, win.m, win.upto),
@@ -35,21 +35,19 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   ]);
 
   const members = (r: typeof rows) => r.filter((x) => x.in_community);
-  const avgGrowth = average(members(rows).map((r) => r.follower_growth));
-  const avgPosts = average(members(rows).map((r) => r.posts));
-  const prevGrowth = average(members(prevRows).map((r) => r.follower_growth));
-  const prevPosts = average(members(prevRows).map((r) => r.posts));
   const byId = new Map(students.map((s) => [s.id, s]));
+  const now = measured(rows, byId, win.current), before = measured(prevRows, byId, win.current);
+  const avgGrowth = average(now.map((r) => r.follower_growth));
+  const avgPosts = average(now.map((r) => r.posts));
+  const prevGrowth = average(before.map((r) => r.follower_growth));
+  const prevPosts = average(before.map((r) => r.posts));
+  const compared = prevRows.length > 0;   // the first month has nothing before it
   // Heartbeat: days logged in, per student in the community who's linked to Heartbeat
   const linked = (r: typeof rows) => members(r).filter((x) => byId.get(x.student_id)?.heartbeatLinked);
   const avgLogins = average(linked(rows).map((r) => logins.get(r.student_id) ?? 0));
   const prevAvgLogins = average(linked(prevRows).map((r) => prevLogins.get(r.student_id) ?? 0));
 
   const due = await dueCounts(db, today);
-  const todo = [
-    { title: 'Needs attention', href: '/attention', n: due.checkins },
-    { title: 'Renewals', href: '/renewals', n: due.renewals },
-  ];
 
   const growthTop = rank(rows.filter((r) => r.follower_growth !== null && byId.get(r.student_id)?.status === 'active'),
     (r) => r.follower_growth!).slice(0, 5);
@@ -63,10 +61,9 @@ export default async function Overview({ searchParams }: { searchParams: Promise
     .map((p) => ({ ...p, v: p.final_views ?? p.views ?? 0 }))
     .sort((a, b) => b.v - a.v).slice(0, 5);
 
-  const range = chartMonths.length > 1
-    ? `${monthLabel(chartMonths[0])} – ${monthLabel(chartMonths[chartMonths.length - 1])}` : monthLabel(chartMonths[0]);
-  const growthVals = members(rows).map((r) => r.follower_growth).filter((v): v is number => v !== null);
-  const postVals = members(rows).map((r) => r.posts);
+  const range = `${monthLabel(chartMonths[0])} – ${monthLabel(chartMonths[5])}`;
+  const growthVals = now.map((r) => r.follower_growth).filter((v): v is number => v !== null);
+  const postVals = now.map((r) => r.posts);
 
   return (
     <>
@@ -78,21 +75,21 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <Kpi label="Avg. followers gained per student" value={avgGrowth === null ? '–' : signed(Math.round(avgGrowth))}
           tone={avgGrowth !== null && avgGrowth > 0 ? 'good' : undefined}>
-          <Delta value={pctChange(avgGrowth, prevGrowth)} suffix="%" vs={vsLabel} />
+          {compared && <Delta value={pctChange(avgGrowth, prevGrowth)} suffix="%" vs={vsLabel} />}
         </Kpi>
         <Kpi label="Avg. posts per student" value={avgPosts === null ? '–' : avgPosts.toFixed(1)}>
-          <Delta value={pctChange(avgPosts, prevPosts)} suffix="%" vs={vsLabel} />
+          {compared && <Delta value={pctChange(avgPosts, prevPosts)} suffix="%" vs={vsLabel} />}
         </Kpi>
         <Kpi label="Avg. Heartbeat logins per student" value={avgLogins === null ? '–' : avgLogins.toFixed(1)}>
           {avgLogins === null
             ? <span className="text-xs text-ink-soft">no students linked to Heartbeat yet</span>
-            : <Delta value={pctChange(avgLogins, prevAvgLogins)} suffix="%" vs={vsLabel} />}
+            : compared && <Delta value={pctChange(avgLogins, prevAvgLogins)} suffix="%" vs={vsLabel} />}
         </Kpi>
         <Kpi label="Students in the community" value={members(rows).length}>
-          <span className="text-xs font-bold rounded-full px-2 py-0.5 bg-paper tnum">
+          {compared && <span className="text-xs font-bold rounded-full px-2 py-0.5 bg-paper tnum">
             {(() => { const n = members(rows).length - members(prevRows).length; return n === 0 ? '±0' : n > 0 ? `+${n}` : `−${-n}`; })()} students
             <span className="font-semibold opacity-80"> vs {vsLabel}</span>
-          </span>
+          </span>}
           <span className={`text-xs font-bold ${jl.joined ? 'text-good' : 'text-ink-soft'}`}>{jl.joined ? `+${jl.joined}` : 0} joined</span>
           <span className={`text-xs font-bold ${jl.left ? 'text-bad' : 'text-ink-soft'}`}>{jl.left ? `−${jl.left}` : 0} left</span>
         </Kpi>
@@ -100,21 +97,15 @@ export default async function Overview({ searchParams }: { searchParams: Promise
 
       <div className="grid lg:grid-cols-3 gap-3 mb-4">
         <Section title="To do">
-          <div className="space-y-4">
-            {todo.map((g) => (
-              <div key={g.title}>
-                <p className="flex items-baseline justify-between text-xs font-extrabold uppercase tracking-wide text-ink-soft mb-1">
-                  {g.title}<Link href={g.href} className="normal-case tracking-normal text-sm font-bold text-brand">Open →</Link>
-                </p>
-                {([['Overdue', g.n.overdue], ['Due today', g.n.today]] as const).map(([label, n]) => (
-                  <Link key={label} href={g.href} className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-paper text-sm">
-                    {label}
-                    <span className={`tnum font-extrabold rounded-full px-2 ${n && label === 'Overdue' ? 'bg-bad-soft text-bad' : 'text-ink-soft'}`}>{n}</span>
-                  </Link>
-                ))}
-              </div>
-            ))}
-          </div>
+          <p className="flex items-baseline justify-between text-xs font-extrabold uppercase tracking-wide text-ink-soft mb-1">
+            Needs attention<Link href="/attention" className="normal-case tracking-normal text-sm font-bold text-brand">Open →</Link>
+          </p>
+          {([['Overdue', due.overdue], ['Due today', due.today]] as const).map(([label, n]) => (
+            <Link key={label} href="/attention" className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-paper text-sm">
+              {label}
+              <span className={`tnum font-extrabold rounded-full px-2 ${n && label === 'Overdue' ? 'bg-bad-soft text-bad' : 'text-ink-soft'}`}>{n}</span>
+            </Link>
+          ))}
         </Section>
 
         <Section title="Follower growth" action={<Link href="/leaderboard?by=growth" className="text-sm font-bold text-brand">View all →</Link>}>
@@ -133,7 +124,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           ) : <p className="text-sm text-ink-soft">Needs follower counts from at least two daily scrapes this month.</p>}
         </Section>
 
-        <Section title="Top posts" action={<Link href="/viral" className="text-sm font-bold text-brand">View all →</Link>}>
+        <Section title="Top Reels" action={<Link href="/viral" className="text-sm font-bold text-brand">View all →</Link>}>
           {posts.length ? (
             <ol className="space-y-2">
               {posts.map((p, i) => (
@@ -153,28 +144,24 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       <div className="grid lg:grid-cols-2 gap-3 mb-4">
         <Section title="Avg. follower growth per month" action={<span className="text-xs text-ink-soft">{range}</span>}>
           <ColumnChart title="Average follower growth per student, by month" format={(v) => compact(Math.round(v))}
-            color="#2f8f52" tint="#a9d3b5"
             data={history.map((h) => ({ label: monthLabel(h.m, { short: true }), partial: h.current,
-              value: (() => { const a = average(members(h.rows).map((r) => r.follower_growth)); return a === null ? null : Math.round(a); })() }))} />
+              value: (() => { const a = average(measured(h.rows, byId, h.current).map((r) => r.follower_growth)); return a === null ? null : Math.round(a); })() }))} />
         </Section>
         <Section title="Avg. posts per month" action={<span className="text-xs text-ink-soft">{range}</span>}>
           <ColumnChart title="Average posts per student, by month" format={(v) => (Math.round(v * 10) / 10).toString()}
-            color="#d9661a" tint="#f2c3a0"
             data={history.map((h) => ({ label: monthLabel(h.m, { short: true }), partial: h.current,
-              value: average(members(h.rows).map((r) => r.posts)) }))} />
+              value: average(measured(h.rows, byId, h.current).map((r) => r.posts)) }))} />
         </Section>
       </div>
 
       <div className="grid lg:grid-cols-2 gap-3">
         <Section title="Follower growth range" action={<span className="text-xs text-ink-soft">{monthLabel(win.m)}</span>}>
           <ColumnChart title={`How many students gained how many followers, ${monthLabel(win.m)}`} format={(v) => String(Math.round(v))}
-            color="#2f8f52" labelAll
             data={buckets(growthVals, GROWTH_RANGE.map(([lo]) => lo), (lo) => GROWTH_RANGE.find(([e]) => e === lo)![1])
               .map((b) => ({ label: b.label, value: b.value }))} />
         </Section>
         <Section title="Posting range" action={<span className="text-xs text-ink-soft">{monthLabel(win.m)}</span>}>
           <ColumnChart title={`How many students posted how often, ${monthLabel(win.m)}`} format={(v) => String(Math.round(v))}
-            color="#d9661a" labelAll
             data={buckets(postVals, [0, 5, 10, 15, 20, 30], (lo, hi) => (hi === null ? `${lo}+` : `${lo}–${hi - 1}`))
               .map((b) => ({ label: b.label, value: b.value }))} />
         </Section>

@@ -4,21 +4,28 @@ import { HubTitle } from '@/components/hub';
 import { RenameForm } from './form';
 
 const STATUS: Record<string, { title: string; text: string }> = {
-  checking: { title: 'Checking…', text: 'We’re confirming the new handle is your account. This takes a minute or two: refresh this page.' },
+  checking: { title: 'Checking…', text: 'We’re looking up your new handle on Instagram. This takes a minute or two: refresh this page.' },
   approved: { title: 'Done ✓', text: 'Your new handle is saved. All your posts and stamps came with you.' },
-  needs_review: { title: 'Passed to the team', text: 'We couldn’t confirm it automatically, so the team will check and update it for you.' },
-  rejected: { title: 'Not changed', text: 'The team couldn’t confirm this change. Message them on Heartbeat if that’s a mistake.' },
+  rejected: { title: 'Not changed', text: '' },   // the reason comes from the check, see below
 };
+
+/** Why a change didn't go through, naming the handle we looked for so a typo is easy to spot. */
+function whyNot(handle: string, detail: string | null) {
+  if (detail?.includes('Another student')) return `Another student already uses @${handle} here. If that’s you, message the team on Heartbeat.`;
+  if (detail?.includes('couldn’t run')) return `We couldn’t reach Instagram just now. Please try again in a few minutes.`;
+  return `We couldn’t find @${handle} on Instagram. Check the spelling (every letter counts) and try again.`;
+}
 
 export default async function Rename({ searchParams }: { searchParams: Promise<{ r?: string }> }) {
   const { r } = await searchParams;
-  let status: string | null = null;
+  type Info = { status: string; new_handle: string; detail: string | null };
+  let info: Info | null = null;
   if (r && /^[0-9a-f-]{36}$/.test(r)) {
     const db = await supabase();
-    const { data } = await db.rpc('hub_rename_status', { rid: r });
-    status = (data as string | null) ?? null;
+    const { data } = await db.rpc('hub_rename_info', { rid: r });
+    info = (data as Info | null) ?? null;
   }
-  const s = status ? STATUS[status] : null;
+  const s = info ? STATUS[info.status] : null;
 
   return (
     <>
@@ -28,14 +35,17 @@ export default async function Rename({ searchParams }: { searchParams: Promise<{
         {s ? (
           <div role="status">
             <p className="display text-3xl">{s.title}</p>
-            <p className="text-sm mt-2">{s.text}</p>
+            <p className="text-sm mt-2">{info!.status === 'rejected' ? whyNot(info!.new_handle, info!.detail) : s.text}</p>
+            {info!.status === 'rejected' && (
+              <p className="mt-3 text-sm"><Link href="/hub/rename" className="font-bold text-brand underline">Try again</Link></p>
+            )}
             <p className="mt-4 text-sm"><Link href="/hub" className="font-bold text-brand underline">Back to the Hub</Link></p>
           </div>
         ) : (
           <>
             <p className="text-sm text-ink-soft mb-4">
-              Tell us your old and new Instagram handle. We check it’s the same account, then move your posts,
-              rewards and stamps over automatically.
+              Tell us your old and new Instagram handle. Your posts, rewards and stamps
+              move over automatically.
             </p>
             <RenameForm />
           </>
