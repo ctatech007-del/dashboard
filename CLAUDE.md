@@ -71,7 +71,7 @@ scraping, follower tracking, reel views, Heartbeat, contract data, frozen months
 
 | Part | Tool |
 | --- | --- |
-| Web UI | Next.js 15 (App Router) on Vercel, Tailwind v4 |
+| Web UI | Next.js 16 (App Router) on Vercel, Tailwind v4 |
 | Auth + DB | Supabase (Postgres, Auth, RLS) |
 | Scheduler | Supabase `pg_cron` + `pg_net` → Edge Function |
 | Scraping | Apify `apify/instagram-profile-scraper` (+ `apify/instagram-post-scraper` overflow) |
