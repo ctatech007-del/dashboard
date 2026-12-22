@@ -8,7 +8,7 @@ for the team · ❌ not done.
 | | What | Result |
 | --- | --- | --- |
 | ✅ | Website | Live build (18 Dec) is the same code as GitHub `main` (214d785) |
-| ✅ | Database | All 29 updates applied, none missing |
+| ✅ | Database | All 28 updates applied, none missing |
 | ✅ | Server functions | All 6 live functions match the code |
 | ✅ | Automatic tests | 92 of 92 pass; no type or lint errors; build works |
 
@@ -35,9 +35,10 @@ for the team · ❌ not done.
 | | What | Result |
 | --- | --- | --- |
 | ✅ | Automatic messages | On since 21 Dec 03:06 IST. From now on every reward goes out by itself at the next send after the 06:00 update (08:45 IST) |
-| ✅ | Nothing waiting | All rewards reached up to 20 Dec were sent by hand on 21 Dec; 0 failed sends |
+| ✅ | Nothing waiting | All rewards reached up to 20 Dec were marked as sent by hand on 21 Dec (24 students). The button only marks them; it doesn't send a message, so the app can't show that these students got one. 0 failed automatic sends |
 | ✅ | Messages per step | 10, 15, 30 and 35 each have their text, prize and link |
 | ✅ | Never twice, never for former students | Built into the sender; 0 sent wrongly |
+| ⚠️ | Steps 50, 55, 70, 75, 90 and 100 | No message set up yet, so these rewards wait on the Rewards page instead of going out by themselves. Most posts so far: 28 (22 Dec). Set them up in Settings before someone reaches 50 |
 | ⚠️ | 4 students left the Heartbeat community | harshstan.9, thatssorutuja, jitikaj, frost.afterhours (last login 8–12 Dec). Still Active in the Roster; a reward message can't reach them on Heartbeat. Team to check |
 
 ## Julian's final list (16 Dec)
@@ -54,7 +55,8 @@ for the team · ❌ not done.
 | ✅ | Rewards: Undo for rewards sent by hand | Done |
 | ✅ | Roster: delete for good | Done (asks first) |
 | ✅ | Settings: Google Sheet link; General / Needs attention switch at the top | Done |
-| ✅ | Student page: name once, best Reels static, no "Top Reel", contact log without mood | Done |
+| ✅ | Student page: name once, no "Top Reel", contact log without mood | Done |
+| ✅ | Student page: Best Reels static | Done, live since 22 Dec (was still a closed drop-down before) |
 | ✅ | "Updated" | Shows the last full daily update; a re-scrape of one student doesn't change it |
 | ✅ | Renewals page | Deleted |
 | ✅ | Needs attention: case inbox, 9 statuses, 5 tabs, allowed moves, undo, notes, history | Done and tested live 18 Dec |

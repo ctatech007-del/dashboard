@@ -230,11 +230,8 @@ export default async function StudentPage({ params, searchParams }: {
         </section>
       </div>
 
-      <details className="card mb-4 border-t-4 !border-t-gold">
-        <summary className="flex flex-wrap items-baseline gap-3 px-5 py-4 cursor-pointer list-none">
-          <h2 className="display text-2xl">Best Reels</h2>
-          <span className="ml-auto text-xs text-ink-soft">▾</span>
-        </summary>
+      <section className="card mb-4 border-t-4 !border-t-gold">
+        <h2 className="display text-2xl px-5 py-4">Best Reels</h2>
         {!reels.length ? <p className="px-5 pb-4 text-sm text-ink-soft">No Reels yet.</p> : (
           <ol className="px-5 pb-4 space-y-1.5 text-sm">
             {reels.map((r, i) => (
@@ -247,7 +244,7 @@ export default async function StudentPage({ params, searchParams }: {
             ))}
           </ol>
         )}
-      </details>
+      </section>
 
       <section className="card p-5 mb-8">
         <h2 className="display text-2xl">Contact log</h2>
