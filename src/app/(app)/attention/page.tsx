@@ -188,7 +188,7 @@ async function Panel({ r, rules, today, db, prev, next, place, close }: {
     : <span className="btn btn-quiet !px-2.5 !py-1 opacity-40" aria-hidden>{icon}</span>;
 
   return (
-    <aside aria-label={`Check-in: @${s.ig_handle}`} className="fixed inset-y-0 right-0 z-40 w-full sm:w-[440px] overflow-y-auto bg-[#faf5ec] border-l border-rule shadow-2xl p-5">
+    <aside aria-label={`Check-in: @${s.ig_handle}`} className="case-panel fixed inset-y-0 right-0 z-40 w-full sm:w-[440px] overflow-y-auto bg-[#faf5ec] border-l border-rule shadow-2xl p-5">
       <PanelKeys prev={prev} next={next} close={close} />
       <div className="flex items-center gap-2 mb-3">
         {nav(prev, 'Previous', '↑')}{nav(next, 'Next', '↓')}

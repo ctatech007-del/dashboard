@@ -324,3 +324,8 @@ body {
 .sheet { background: #faf5ec; border: 1px solid rgba(255, 255, 255, 0.6); box-shadow: 0 30px 70px -40px rgba(80, 35, 0, 0.55); }
 .sheet .card { background: #fffdf9; box-shadow: 0 10px 28px -22px rgba(43, 33, 25, 0.5); }
 .navy-glass { background: rgba(31, 45, 87, 0.93); border: 1px solid rgba(255, 255, 255, 0.14); backdrop-filter: blur(8px); }
+/* Below 768px the menu is a bar on top: keep it above an open student panel, which would cover its links */
+@media (max-width: 767px) {
+  .sky:has(.case-panel) .navy-glass { position: sticky; top: 0; z-index: 50; height: 104px; }
+  .case-panel { top: 104px; }
+}
