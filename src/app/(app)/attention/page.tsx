@@ -10,6 +10,7 @@ import type { StudentRow } from '@/lib/stats';
 import type { Dir } from '@/lib/sort';
 import { Contract, Days, Dot, LastContact, StatusTag, TabChip } from '@/components/attention';
 import { NoteForm, StatusPicker } from '@/components/case-controls';
+import { ClickRow } from '@/components/click-row';
 import { PanelKeys } from '@/components/panel-keys';
 import { SortTh } from '@/components/sort-header';
 import { ToastArea } from '@/components/undo-toast';
@@ -71,7 +72,7 @@ export default async function Attention({ searchParams }: {
       firstDir={ASC_FIRST.includes(k) ? 'asc' : 'desc'} align={right ? 'right' : 'left'} />
   );
   const link = (r: Line, text: React.ReactNode) => (
-    <Link href={href({ open: r.s.id })} scroll={false} className="inline-flex items-center gap-2 font-extrabold after:absolute after:inset-0">
+    <Link href={href({ open: r.s.id })} scroll={false} className="inline-flex items-center gap-2 font-extrabold">
       <Dot c={r.color} />{text}
     </Link>
   );
@@ -131,7 +132,7 @@ export default async function Attention({ searchParams }: {
                         </tr>
                       ),
                       ...rows.map((r) => (
-                        <tr key={r.s.id} className={`relative ${open?.s.id === r.s.id ? 'bg-brand-soft' : ''}`}>
+                        <ClickRow key={r.s.id} href={href({ open: r.s.id })} className={open?.s.id === r.s.id ? 'bg-brand-soft' : ''}>
                           {closed
                             ? <><td>{link(r, `@${r.handle}`)}</td><td><StatusTag s={r.c.status} /></td><td>{REASON_SHORT[r.c.reason ?? ''] ?? '–'}</td></>
                             : <><td>{link(r, 'Check-in')}</td><td><StatusTag s={r.c.status} /></td><td className="font-bold">@{r.handle}</td></>}
@@ -142,7 +143,7 @@ export default async function Attention({ searchParams }: {
                             </td>
                           )}
                           <td className="text-right relative z-10"><LastContact days={r.contact} note={r.s.lastNote} /></td>
-                        </tr>
+                        </ClickRow>
                       )),
                     ])}
                   </tbody>
